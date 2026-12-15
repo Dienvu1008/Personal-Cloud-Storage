@@ -1,4 +1,4 @@
-//! Local Disk managed root: contract suite (core part), L-1..L-7, L-9, L-10, L-13, L-14, root safety
+//! Local Disk managed root: full contract suite, L-1..L-7, L-9, L-10, L-13, L-14, root safety
 //! and CF-7. L-8 and L-12 are unit tests in `locator.rs` and `stream.rs`.
 mod common;
 
@@ -13,11 +13,10 @@ use std::io::ErrorKind;
 use std::sync::Arc;
 
 #[test]
-fn at2_contract_suite_core_on_managed_root() {
-    // The trash section of the suite runs from M2.4, when Local Disk trash exists.
+fn at2_full_contract_suite_on_managed_root() {
     let dir = TestDir::new("ld-contract");
     let p = open_managed(&dir);
-    contract::run_core(&p, Seed::ViaPut);
+    contract::run(&p, Seed::ViaPut);
 }
 
 #[test]
@@ -216,8 +215,7 @@ fn l9_capabilities_and_descriptor_are_explicit() {
     assert!(c.list_objects && c.find_by_marker);
     assert_eq!(c.provider_content_hash, Some("SHA-256"));
     assert_eq!(c.free_space, None);
-    // M2.3: trash is not implemented yet and is declared false. M2.4 switches it on (L-9 complete).
-    assert!(!c.trash);
+    assert!(c.trash);
     let d = p.descriptor();
     assert_eq!(d.provider_type, ProviderType::LocalDisk);
     assert_eq!(d.locator_version, 1);

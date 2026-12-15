@@ -179,7 +179,7 @@ struct PauseState {
 /// Test hooks: inject an I/O error at the n-th hit of a named point, and pause before chunk n.
 #[derive(Debug, Default)]
 pub struct TestHooks {
-    fail: Mutex<Option<(&'static str, usize, std::io::ErrorKind)>>,
+    fail: Mutex<Vec<(&'static str, usize, std::io::ErrorKind)>>,
     hits: Mutex<HashMap<&'static str, usize>>,
     pause_before_chunk: Mutex<Option<usize>>,
     chunks: AtomicUsize,
@@ -191,9 +191,21 @@ impl TestHooks {
     pub fn new() -> Arc<Self> {
         Arc::new(Self::default())
     }
-    /// The `nth` (1-based) hit of `point` returns an error of `kind`.
+    /// The `nth` (1-based) hit of `point` returns an error of `kind`. Rules accumulate.
     pub fn fail_at(&self, point: &'static str, nth: usize, kind: std::io::ErrorKind) {
-        *self.fail.lock().unwrap_or_else(|e| e.into_inner()) = Some((point, nth, kind));
+        self.fail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push((point, nth, kind));
+    }
+    /// How often `point` was reached.
+    pub fn hits(&self, point: &'static str) -> usize {
+        self.hits
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(point)
+            .copied()
+            .unwrap_or(0)
     }
     /// The worker blocks before reading chunk `n` (1-based, counted across all operations).
     pub fn pause_before_chunk(&self, n: usize) {
@@ -262,10 +274,12 @@ impl IoHooks for TestHooks {
             *c += 1;
             *c
         };
-        match *self.fail.lock().unwrap_or_else(|e| e.into_inner()) {
-            Some((p, nth, kind)) if p == point && nth == count => Some(kind.into()),
-            _ => None,
-        }
+        self.fail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(p, nth, _)| *p == point && *nth == count)
+            .map(|(_, _, kind)| (*kind).into())
     }
 }
 

@@ -83,21 +83,9 @@ fn read_back(
 
 /// Runs the whole suite. Panics with a descriptive message on the first violation.
 pub fn run(p: &dyn StorageProvider, seed: Seed<'_>) {
-    run_inner(p, seed, true);
-}
-
-/// Runs the suite without the trash, restore and purge section. Only for a provider whose trash
-/// is not implemented yet (Local Disk during M2.3). Every provider must pass `run` by the end of M2.
-pub fn run_core(p: &dyn StorageProvider, seed: Seed<'_>) {
-    run_inner(p, seed, false);
-}
-
-fn run_inner(p: &dyn StorageProvider, seed: Seed<'_>, with_trash: bool) {
     let scratch = TestDir::new("contract");
     let caps = block_on(p.capabilities()).unwrap_or_else(|e| panic!("capabilities: {e}"));
-    if with_trash {
-        assert!(caps.trash, "Phase 01 providers declare a trash");
-    }
+    assert!(caps.trash, "Phase 01 providers declare a trash");
     assert!(
         !caps.resumable_put && !caps.resumable_get,
         "no resume in Phase 01 providers (O-4)"
@@ -260,9 +248,7 @@ fn run_inner(p: &dyn StorageProvider, seed: Seed<'_>, with_trash: bool) {
         assert!(seen.contains(&l.0), "listing misses an object");
     }
 
-    if with_trash {
-        trash_section(p, &scratch, loc_b);
-    }
+    trash_section(p, &scratch, loc_b);
 
     // Cancellation before start.
     let c = ctx("cancelled");

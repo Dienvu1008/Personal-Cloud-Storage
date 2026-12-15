@@ -50,8 +50,8 @@ Directory fsync: performed on Unix-like systems. Windows has no directory fsync;
 | `.pcs-tmp/` | top level of each root | PCS | Temporary files. Cleaned at open |
 | `objects/` | managed root only | PCS | Object store |
 
-- PCS creates each reserved directory with an ownership file `PCS-RESERVED.json` (provider id, format version, creation time) and a `README.txt` that says what the folder is, that it is not a backup, and how to purge.
-- If a user directory already contains `.pcs-trash` or `.pcs-tmp` **without** a valid `PCS-RESERVED.json` for this provider, the provider refuses to write there, sets its status to `ERROR`, and reports `reserved name occupied by user content`. It never writes into, renames or deletes user content to claim the name.
+- PCS creates each reserved directory with an ownership file `PCS-RESERVED.pcs` (line format, kind `reserved`, key `name`) and a `README.txt` that says what the folder is, that it is not a backup, and how to purge.
+- If a root already contains `.pcs-trash` or `.pcs-tmp` **without** a valid `PCS-RESERVED.pcs` (or as a file or link instead of a folder), opening the provider fails with `reserved name occupied by content PCS did not create`. Both names are checked before either is created, so a refused folder is left exactly as it was. PCS never writes into, renames or deletes user content to claim the name. A reserved name with trailing dots or spaces counts as the same name, because Windows strips them.
 - Users who move or edit files inside `.pcs-trash/` by hand can break restore. The provider then reports those items as damaged (section 6) and never purges them automatically.
 - Names are compared case-insensitively on case-insensitive file systems (Windows, default macOS).
 
@@ -61,9 +61,9 @@ Logical deletion (trashing a `FileEntry` or a `FileAsset` in the catalog) is a c
 
 ### 5.1 Trash item layout
 
-`.pcs-trash/<trash id>/` holds `meta.pcs` and `payload`. `trash id` is `<storage object id>-<sequence>`, where the sequence increases per trash operation on that object. Repeated trash and restore cycles therefore never collide, and no randomness is needed.
+`.pcs-trash/<trash id>/` holds `meta.pcs` (the journal) and `payload`. `trash id` is `<object key>-<trash time in ms>`. The object key is the hex storage object id for a managed object, and `p` plus the first 16 bytes (hex) of the SHA-256 of the relative path for a user file. The slot is created with create-new semantics: an existing slot gives `Collision` and nothing moves. A time instead of a reused sequence number means a reference kept from an earlier trash of the same object never names a later one. No randomness is needed.
 
-`meta.pcs` (format version 1): `trash_id`, `state`, `original_locator`, `original_relative_path`, `object_kind`, `size`, `payload_hash` (when known), `trashed_at`, `method` (`rename` or `copy`), `provider_id`. It contains **no** file content and no secrets.
+`meta.pcs` (line format, kind `trash`): `trash_id`, `state` (`PREPARING`, `TRASHED`, `RESTORING`, `RESTORED`, `PURGING`, `DAMAGED`), `method` (`rename` or `copy`), `provider` (root kind), `object_kind`, `original_locator` (hex), `original_relative_path`, `size`, `payload_hash` (when known), `trashed_at`, `restore_target` (during a restore), and for managed objects the sidecar fields `marker` and `hint_*`, so restore can rebuild the sidecar. It contains **no** file content and no secrets. The provider does not know the catalog's provider id, so `provider` records the root kind only. Every state change writes `meta.pcs.part` and renames it over `meta.pcs`.
 
 ### 5.2 Trash (journaled)
 
@@ -75,19 +75,19 @@ Logical deletion (trashing a `FileEntry` or a `FileAsset` in the catalog) is a c
 | 4 | – | Rename `payload.part` → `payload`, then remove the original |
 | 5 | Update `meta.pcs` to `state = TRASHED` | same |
 
-A rename that fails with "not same device" (`EXDEV`, `ERROR_NOT_SAME_DEVICE`) switches to the copy method. This happens when the user directory contains mount points or junctions.
+The journal is first written with `method = rename`. A rename that fails with "not same device" (`EXDEV`, `ERROR_NOT_SAME_DEVICE`, Rust `ErrorKind::CrossesDevices`) rewrites it with `method = copy` and switches to the copy method. This happens when the user directory contains mount points or junctions. Any failure before the original is removed deletes the item directory and leaves the original untouched. For a managed object, the sidecar is removed after the payload moved (its fields are in the journal).
 
 ### 5.3 Restore (condition 3)
 
 1. Read `meta.pcs`. If missing or unreadable: the item is `DAMAGED` (condition 6, section 6).
-2. If the original path is free: rename `payload` back (copy-verify-remove across volumes), then mark `meta.pcs` `RESTORED` and remove the item directory.
+2. If the target is free: journal `RESTORING` with the target, rebuild the managed sidecar, rename `payload` back (across volumes: copy to `<target>.pcs-part` next to the target, verify, rename, then remove `payload`), journal `RESTORED` and remove the item directory. A failure before the payload moved removes the rebuilt sidecar and returns the journal to `TRASHED`.
 3. If the original path is occupied: fail with `Collision`. Never overwrite. The caller may pass an explicit alternative relative path.
 4. Recreate missing parent directories of the original path.
 5. The catalog restore (entry, asset and storage object state) is the application's job (M3). The provider returns the restored locator.
 
 ### 5.4 Purge (condition 4)
 
-- Requires `PurgeConfirmation { trash_ref, confirmed_by: Confirmation }`. There is no purge-all without listing items.
+- Requires `PurgeConfirmation { trash, confirmed: Confirmation }`. There is no purge-all without listing items. The journal is set to `PURGING` before files are removed.
 - `DAMAGED` and orphan items require `Confirmation::ConfirmedIncludingLastCopy`, because PCS cannot prove another copy exists.
 - The last-valid-copy check against the catalog (condition 5, INV-11) runs in the application before constructing the confirmation (M3).
 
@@ -99,8 +99,16 @@ A rename that fails with "not same device" (`EXDEV`, `ERROR_NOT_SAME_DEVICE`) sw
 | `PREPARING`, payload present, original absent (rename completed) | Mark `TRASHED` |
 | `PREPARING`, copy method, `payload.part` present | Remove `payload.part`. Original untouched |
 | `PREPARING`, copy method, `payload` and original both present | Compare hashes. Equal: remove original, mark `TRASHED`. Different: keep both, mark `DAMAGED`, report |
-| `RESTORED` item directory still present | Remove the directory if the original exists at the recorded path with the recorded size |
-| Payload without `meta.pcs` | Orphan item: listed, never purged automatically |
+| `PREPARING`, payload and original both missing | Mark `DAMAGED`, report |
+| `RESTORING`, payload present, target absent | Back to `TRASHED`. A rebuilt sidecar without its object is removed by the object scan |
+| `RESTORING`, payload absent, target present | Remove the item directory (restore finished) |
+| `RESTORING`, payload and target both present (copy method) | Compare hashes. Equal: remove the item directory. Different: keep both, mark `DAMAGED` |
+| `RESTORED` item directory still present | Remove the directory if the target exists with the recorded size, otherwise mark `DAMAGED` |
+| `PURGING` | Finish removing the item |
+| Item directory with no journal and no payload | Remove it (only a crashed first journal write can leave this) |
+| Payload without `meta.pcs`, or a stray file in `.pcs-trash/` | Orphan item: listed as `DAMAGED`, never purged automatically |
+
+Trash recovery runs before the object scan of section 3.
 
 ### 5.6 Other failures
 

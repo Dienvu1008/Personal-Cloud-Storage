@@ -108,10 +108,10 @@ pub(crate) fn inject(sh: &Shared, point: &'static str) -> PResult<()> {
 }
 
 /// Writer that consults the hooks before every write (simulates disk-full mid-stream).
-struct HookedWriter<'a> {
-    inner: &'a mut File,
-    sh: &'a Shared,
-    point: &'static str,
+pub(crate) struct HookedWriter<'a> {
+    pub(crate) inner: &'a mut File,
+    pub(crate) sh: &'a Shared,
+    pub(crate) point: &'static str,
 }
 impl Write for HookedWriter<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
@@ -125,7 +125,7 @@ impl Write for HookedWriter<'_> {
     }
 }
 
-fn write_new_file(path: &Path, text: &str) -> PResult<()> {
+pub(crate) fn write_new_file(path: &Path, text: &str) -> PResult<()> {
     let mut f = OpenOptions::new()
         .write(true)
         .create_new(true)
@@ -135,19 +135,36 @@ fn write_new_file(path: &Path, text: &str) -> PResult<()> {
     f.sync_all().map_err(io_err)
 }
 
-/// Creates a PCS-reserved directory, or verifies an existing one is PCS-owned (C-5 condition 10).
-pub(crate) fn ensure_reserved_dir(root: &Path, name: &str, readme: &str) -> PResult<PathBuf> {
+/// Checks a reserved name without changing anything. `Ok(true)`: a PCS-owned directory exists.
+/// `Ok(false)`: the name is free. `Err`: occupied by content PCS did not create (C-5 condition 10).
+/// Links are never followed: a link with a reserved name counts as foreign content.
+pub(crate) fn check_reserved_dir(root: &Path, name: &str) -> PResult<bool> {
+    let dir = root.join(name);
+    let occupied = || {
+        ProviderError::Permanent(format!(
+            "reserved name `{name}` is occupied by content PCS did not create; nothing was changed"
+        ))
+    };
+    match fs::symlink_metadata(&dir) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) => return Err(io_err(e)),
+        Ok(md) if !md.is_dir() => return Err(occupied()),
+        Ok(_) => {}
+    }
+    let text = fs::read_to_string(dir.join(RESERVED_MARKER)).map_err(|_| occupied())?;
+    Meta::parse(&text, "reserved", &["name"]).map_err(|_| {
+        ProviderError::Permanent(format!(
+            "`{name}` has an invalid PCS ownership file; nothing was changed"
+        ))
+    })?;
+    Ok(true)
+}
+
+/// Creates a PCS-reserved directory with its ownership file and README. The caller has checked
+/// with `check_reserved_dir` that the name is free.
+pub(crate) fn create_reserved_dir(root: &Path, name: &str, readme: &str) -> PResult<PathBuf> {
     let dir = root.join(name);
     let marker = dir.join(RESERVED_MARKER);
-    if dir.exists() {
-        let text = fs::read_to_string(&marker).map_err(|_| ProviderError::Permanent(format!("reserved name `{name}` is occupied by content PCS did not create; nothing was changed")))?;
-        Meta::parse(&text, "reserved", &["name"]).map_err(|_| {
-            ProviderError::Permanent(format!(
-                "`{name}` has an invalid PCS ownership file; nothing was changed"
-            ))
-        })?;
-        return Ok(dir);
-    }
     fs::create_dir(&dir).map_err(io_err)?;
     let mut m = Meta::new("reserved");
     m.set("name", name);
@@ -196,8 +213,15 @@ impl LocalDiskProvider {
                 fs::create_dir(&objects).map_err(io_err)?;
             }
         }
-        ensure_reserved_dir(&root, TMP_DIR, TMP_README)?;
-        ensure_reserved_dir(&root, TRASH_DIR, TRASH_README)?;
+        // Check every reserved name before creating any, so a refused folder stays unchanged (T-15).
+        let tmp_exists = check_reserved_dir(&root, TMP_DIR)?;
+        let trash_exists = check_reserved_dir(&root, TRASH_DIR)?;
+        if !tmp_exists {
+            create_reserved_dir(&root, TMP_DIR, TMP_README)?;
+        }
+        if !trash_exists {
+            create_reserved_dir(&root, TRASH_DIR, TRASH_README)?;
+        }
         let shared = Arc::new(Shared {
             root,
             kind,
@@ -248,7 +272,20 @@ fn tmp_path(sh: &Shared, name: &str) -> PathBuf {
 
 /// Resolves a locator to an existing regular file path. Links are never followed.
 pub(crate) fn resolve_file(sh: &Shared, loc: &ProviderLocator) -> PResult<PathBuf> {
-    let path = match Locator::decode(loc)? {
+    let path = locator_path(sh, loc)?;
+    let md = fs::symlink_metadata(&path).map_err(io_err)?;
+    if md.file_type().is_symlink() {
+        return Err(ProviderError::Permanent("links are not followed".into()));
+    }
+    if !md.is_file() {
+        return Err(ProviderError::NotFound);
+    }
+    Ok(path)
+}
+
+/// The path a locator of this root's kind names. The file need not exist.
+pub(crate) fn locator_path(sh: &Shared, loc: &ProviderLocator) -> PResult<PathBuf> {
+    Ok(match Locator::decode(loc)? {
         Locator::Managed(id) => {
             if sh.kind != RootKind::Managed {
                 return Err(ProviderError::InvalidLocator(
@@ -265,24 +302,53 @@ pub(crate) fn resolve_file(sh: &Shared, loc: &ProviderLocator) -> PResult<PathBu
             }
             locator::resolve_under(&sh.root, &rel)?
         }
-    };
-    let md = fs::symlink_metadata(&path).map_err(io_err)?;
-    if md.file_type().is_symlink() {
-        return Err(ProviderError::Permanent("links are not followed".into()));
-    }
-    if !md.is_file() {
-        return Err(ProviderError::NotFound);
-    }
-    Ok(path)
+    })
 }
 
-struct Sidecar {
-    marker: String,
-    size: u64,
-    hints: Option<ObjectHints>,
+#[derive(Clone, Debug)]
+pub(crate) struct Sidecar {
+    pub(crate) marker: String,
+    pub(crate) size: u64,
+    pub(crate) payload_hash: Sha256Digest,
+    pub(crate) hints: Option<ObjectHints>,
 }
 
-fn read_sidecar(path: &Path) -> Option<Sidecar> {
+/// Sidecar metadata for object `id`. Shared by `put` and trash restore.
+pub(crate) fn sidecar_meta(id: &[u8; 16], s: &Sidecar) -> Meta {
+    let mut m = Meta::new("sidecar");
+    m.set("object_id", hex(id))
+        .set("marker", s.marker.clone())
+        .set("size", s.size.to_string())
+        .set("payload_hash", s.payload_hash.to_hex());
+    if let Some(hn) = &s.hints {
+        m.set("hint_asset_id", hex(&hn.asset_id.as_bytes()))
+            .set("hint_asset_version", hn.asset_version.to_string())
+            .set("hint_name", hn.name.clone());
+    }
+    m
+}
+
+/// Writes the sidecar of `id` through `.pcs-tmp/` and renames it into place. Never overwrites.
+pub(crate) fn write_sidecar(sh: &Shared, id: &[u8; 16], s: &Sidecar) -> PResult<()> {
+    let final_meta = sidecar_path(sh, id);
+    let tmp = tmp_path(sh, &format!("{}.meta.part", hex(id)));
+    write_new_file(&tmp, &sidecar_meta(id, s).serialize())?;
+    let result = (|| {
+        if let Some(parent) = final_meta.parent() {
+            fs::create_dir_all(parent).map_err(io_err)?;
+        }
+        if final_meta.exists() {
+            return Err(ProviderError::Collision("sidecar already exists".into()));
+        }
+        fs::rename(&tmp, &final_meta).map_err(io_err)
+    })();
+    if result.is_err() {
+        remove_quietly(&tmp);
+    }
+    result
+}
+
+pub(crate) fn read_sidecar(path: &Path) -> Option<Sidecar> {
     let text = fs::read_to_string(path).ok()?;
     let m = Meta::parse(&text, "sidecar", SIDECAR_KEYS).ok()?;
     let hints = match (
@@ -297,11 +363,11 @@ fn read_sidecar(path: &Path) -> Option<Sidecar> {
         }),
         _ => None,
     };
-    // The recorded hash must be well-formed, otherwise the sidecar is treated as invalid.
-    Sha256Digest::from_hex(m.require("payload_hash").ok()?).ok()?;
     Some(Sidecar {
         marker: m.require("marker").ok()?.to_string(),
         size: m.require("size").ok()?.parse().ok()?,
+        // A malformed hash makes the whole sidecar invalid.
+        payload_hash: Sha256Digest::from_hex(m.require("payload_hash").ok()?).ok()?,
         hints,
     })
 }
@@ -352,13 +418,16 @@ fn managed_ids(sh: &Shared) -> PResult<Vec<[u8; 16]>> {
     Ok(ids)
 }
 
-fn remove_quietly(p: &Path) {
+pub(crate) fn remove_quietly(p: &Path) {
     let _ = fs::remove_file(p);
 }
 
-/// Recovery scan at open (local-disk-provider.md section 3). Touches only PCS-owned files.
+/// Recovery scan at open (local-disk-provider.md sections 3 and 5.5). Touches only PCS-owned files.
+/// Trash recovery runs first: it may remove an original or revert a restore, and the object scan
+/// below then removes any sidecar left without its object.
 fn recover(sh: &Shared) -> PResult<RecoveryReport> {
     let mut r = RecoveryReport::default();
+    crate::trash::recover_trash(sh, &mut r)?;
     for e in fs::read_dir(sh.root.join(TMP_DIR)).map_err(io_err)? {
         let e = e.map_err(io_err)?;
         let name = e.file_name();
@@ -396,7 +465,6 @@ fn recover(sh: &Shared) -> PResult<RecoveryReport> {
         }
         r.orphan_objects.sort();
     }
-    crate::trash::recover_trash(sh, &mut r)?;
     Ok(r)
 }
 
@@ -460,17 +528,13 @@ fn put_blocking(sh: &Shared, req: PutRequest, ctx: &OpContext) -> PResult<PutOut
     drop(tmp);
     fp(ctx, "ld.put.after_temp_fsync")?;
 
-    let mut m = Meta::new("sidecar");
-    m.set("object_id", h.clone())
-        .set("marker", req.marker.clone())
-        .set("size", n.to_string())
-        .set("payload_hash", digest.to_hex());
-    if let Some(hn) = &req.hints {
-        m.set("hint_asset_id", hex(&hn.asset_id.as_bytes()))
-            .set("hint_asset_version", hn.asset_version.to_string())
-            .set("hint_name", hn.name.clone());
-    }
-    write_new_file(&tmp_meta, &m.serialize()).map_err(cleanup)?;
+    let sidecar = Sidecar {
+        marker: req.marker.clone(),
+        size: n,
+        payload_hash: digest,
+        hints: req.hints.clone(),
+    };
+    write_new_file(&tmp_meta, &sidecar_meta(&id, &sidecar).serialize()).map_err(cleanup)?;
     if let Some(parent) = final_obj.parent() {
         fs::create_dir_all(parent)
             .map_err(io_err)
