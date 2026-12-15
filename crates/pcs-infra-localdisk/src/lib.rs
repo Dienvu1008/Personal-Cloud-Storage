@@ -15,6 +15,7 @@ pub mod provider;
 mod scan;
 pub mod stream;
 mod trash;
+mod uid;
 
 pub use provider::{
     IoHooks, LocalDiskConfig, LocalDiskProvider, NoHooks, RecoveryReport, RootKind,

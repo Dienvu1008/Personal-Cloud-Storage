@@ -86,11 +86,11 @@ AT-1 to AT-9 as defined in provider-contract.md section 9.
 | T-5 | 3, 9 | Restore onto an occupied path fails with `Collision`. Both files unchanged |
 | T-6 | 4 | `purge` cannot be called without a `PurgeConfirmation` (compile-time). With confirmation, the item is gone |
 | T-7 | 5 | Purge of a damaged or orphan item requires `ConfirmedIncludingLastCopy` |
-| T-8 | 6 | `meta.json` contains the original locator, path, size, hash, time, method and provider id. Restore works from it alone after a provider restart |
-| T-9 | 7 | Same-volume trash uses rename: `meta.json` records `method = rename` and an instrumented copy routine is never called. (Checking file identity directly would need an unstable std API on Windows, so it is not used) |
+| T-8 | 6 | `meta.pcs` contains the original locator, path, size, hash, time, method and provider id. Restore works from it alone after a provider restart |
+| T-9 | 7 | Same-volume trash uses rename: `meta.pcs` records `method = rename` and an instrumented copy routine is never called. (Checking file identity directly would need an unstable std API on Windows, so it is not used) |
 | T-10 | 8 | Cross-volume: a failpoint makes rename return "not same device". Copy-and-verify runs. A hash mismatch (injected) keeps the original and removes the partial copy |
 | T-11 | 9 | Interrupted trash at each step (failpoints): recovery follows the table in local-disk-provider.md section 5.5 |
-| T-12 | 9 | Missing `meta.json`: item listed as damaged, never purged automatically, restore needs an explicit target |
+| T-12 | 9 | Missing `meta.pcs`: item listed as damaged, never purged automatically, restore needs an explicit target |
 | T-13 | 9 | Disk full during cross-volume copy: original untouched, partial removed |
 | T-14 | 9 | Trash slot already exists: `Collision`, nothing moved |
 | T-15 | 10 | A pre-existing user folder named `.pcs-trash` without a PCS ownership file: the provider refuses to write and reports an error. User folder unchanged |

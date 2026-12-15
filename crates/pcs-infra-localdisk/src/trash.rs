@@ -31,6 +31,7 @@ pub const RESTORE_PART_SUFFIX: &str = ".pcs-part";
 const META_KIND: &str = "trash";
 const META_KEYS: &[&str] = &[
     "trash_id",
+    "root_id",
     "state",
     "method",
     "provider",
@@ -100,6 +101,8 @@ impl Method {
 #[derive(Clone, Debug)]
 struct Record {
     trash_id: String,
+    /// The root that wrote this item. An item copied in from another root is never acted on.
+    root_id: [u8; 16],
     state: State,
     method: Method,
     original: ProviderLocator,
@@ -138,6 +141,7 @@ fn provider_kind(sh: &Shared) -> &'static str {
 fn serialize(provider: &str, r: &Record) -> String {
     let mut m = Meta::new(META_KIND);
     m.set("trash_id", r.trash_id.clone())
+        .set("root_id", hex(&r.root_id))
         .set("state", r.state.as_str())
         .set("method", r.method.as_str())
         .set("provider", provider)
@@ -204,6 +208,7 @@ fn parse_record(text: &str) -> Option<Record> {
     };
     Some(Record {
         trash_id: m.require("trash_id").ok()?.to_string(),
+        root_id: locator::unhex16(m.require("root_id").ok()?)?,
         state: State::parse(m.require("state").ok()?)?,
         method: match m.require("method").ok()? {
             "rename" => Method::Rename,
@@ -251,18 +256,11 @@ fn parse_ref(t: &TrashRef) -> PResult<String> {
     Ok(name.to_string())
 }
 
-/// Trash id: a stable key for the object and the trash time. A reference held for an earlier trash
-/// generation of the same object never names a later one (unlike a reused sequence number).
-fn trash_id(loc: &ProviderLocator, at: Millis) -> PResult<String> {
-    let key = match Locator::decode(loc)? {
-        Locator::Managed(id) => hex(&id),
-        Locator::UserFile(rel) => {
-            use sha2::{Digest, Sha256};
-            let d = Sha256::digest(rel.as_bytes());
-            format!("p{}", hex(&d[..16]))
-        }
-    };
-    Ok(format!("{key}-{at}"))
+/// Trash id: `t` + a collision-resistant 128-bit operation id (`uid.rs`). It never encodes the
+/// object, the path or the time (the time is kept separately as `trashed_at`), so a reference
+/// held for an earlier trash of the same object never names a later one.
+fn new_trash_id() -> String {
+    format!("t{}", hex(&crate::uid::unique_id()))
 }
 
 fn is_present(p: &Path) -> bool {
@@ -395,7 +393,7 @@ pub(crate) fn trash_blocking(
     let id = managed_id(loc);
     let sidecar = id.and_then(|id| read_sidecar(&sidecar_path(sh, &id)));
     let at = now_ms();
-    let name = trash_id(loc, at)?;
+    let name = new_trash_id();
     let dir = trash_root(sh).join(&name);
     if let Some(e) = sh.hooks.inject("ld.trash.slot") {
         return Err(io_err(e));
@@ -404,6 +402,7 @@ pub(crate) fn trash_blocking(
     fs::create_dir(&dir).map_err(io_err)?;
     let mut rec = Record {
         trash_id: name.clone(),
+        root_id: sh.root_id,
         state: State::Preparing,
         method: Method::Rename,
         original: loc.clone(),
@@ -481,14 +480,20 @@ fn describe(sh: &Shared, name: &str) -> TrashItem {
         .filter(|m| m.is_file())
         .map(|m| m.len());
     match read_record(&path, name) {
-        Some(r) if r.state == State::Trashed && payload_size == Some(r.size) => TrashItem {
-            trash,
-            state: TrashItemState::Trashed,
-            original_locator: Some(r.original),
-            size: Some(r.size),
-            payload_hash: r.payload_hash,
-            trashed_at: Some(r.trashed_at),
-        },
+        Some(r)
+            if r.state == State::Trashed
+                && payload_size == Some(r.size)
+                && r.root_id == sh.root_id =>
+        {
+            TrashItem {
+                trash,
+                state: TrashItemState::Trashed,
+                original_locator: Some(r.original),
+                size: Some(r.size),
+                payload_hash: r.payload_hash,
+                trashed_at: Some(r.trashed_at),
+            }
+        }
         Some(r) => TrashItem {
             trash,
             state: TrashItemState::Damaged,
@@ -700,6 +705,11 @@ pub(crate) fn recover_trash(sh: &Shared, r: &mut RecoveryReport) -> PResult<()> 
         }
         match read_record(&dir, &name) {
             None => recover_without_journal(&dir, &name, r),
+            Some(rec) if rec.root_id != sh.root_id => {
+                r.trash_notes.push(format!(
+                    "item written by another root kept untouched: {name}"
+                ));
+            }
             Some(rec) => {
                 let note = recover_item(sh, &dir, rec, &ctx)
                     .unwrap_or_else(|e| format!("could not recover ({e}), kept"));
@@ -850,6 +860,7 @@ mod tests {
     fn rec() -> Record {
         Record {
             trash_id: "abc-1".into(),
+            root_id: [4; 16],
             state: State::Trashed,
             method: Method::Copy,
             original: Locator::UserFile("Docs/a=b%c\nd.txt".into()).encode(),

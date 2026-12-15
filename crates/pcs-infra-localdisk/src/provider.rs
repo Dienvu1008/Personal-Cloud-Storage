@@ -82,6 +82,8 @@ pub struct RecoveryReport {
 
 #[derive(Debug)]
 pub(crate) struct Shared {
+    /// Stable provider-owned identity of this root (marker files), distinct from its path.
+    pub(crate) root_id: [u8; 16],
     pub(crate) root: PathBuf,
     pub(crate) kind: RootKind,
     pub(crate) chunk: usize,
@@ -135,10 +137,14 @@ pub(crate) fn write_new_file(path: &Path, text: &str) -> PResult<()> {
     f.sync_all().map_err(io_err)
 }
 
-/// Checks a reserved name without changing anything. `Ok(true)`: a PCS-owned directory exists.
-/// `Ok(false)`: the name is free. `Err`: occupied by content PCS did not create (C-5 condition 10).
-/// Links are never followed: a link with a reserved name counts as foreign content.
-pub(crate) fn check_reserved_dir(root: &Path, name: &str) -> PResult<bool> {
+fn parse_root_id(m: &Meta) -> Option<[u8; 16]> {
+    unhex16(m.get("root_id")?)
+}
+
+/// Checks a reserved name without changing anything. `Ok(Some(root id))`: a PCS-owned directory
+/// exists. `Ok(None)`: the name is free. `Err`: occupied by content PCS did not create (C-5
+/// condition 10). Links are never followed: a link with a reserved name counts as foreign content.
+pub(crate) fn check_reserved_dir(root: &Path, name: &str) -> PResult<Option<[u8; 16]>> {
     let dir = root.join(name);
     let occupied = || {
         ProviderError::Permanent(format!(
@@ -146,28 +152,42 @@ pub(crate) fn check_reserved_dir(root: &Path, name: &str) -> PResult<bool> {
         ))
     };
     match fs::symlink_metadata(&dir) {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(io_err(e)),
         Ok(md) if !md.is_dir() => return Err(occupied()),
         Ok(_) => {}
     }
     let text = fs::read_to_string(dir.join(RESERVED_MARKER)).map_err(|_| occupied())?;
-    Meta::parse(&text, "reserved", &["name"]).map_err(|_| {
+    let invalid = || {
         ProviderError::Permanent(format!(
             "`{name}` has an invalid PCS ownership file; nothing was changed"
         ))
-    })?;
-    Ok(true)
+    };
+    let m = Meta::parse(&text, "reserved", &["name", "root_id"]).map_err(|_| invalid())?;
+    parse_root_id(&m).map(Some).ok_or_else(invalid)
+}
+
+/// True when `dir` is the top of some PCS root (managed marker or a PCS-owned reserved folder).
+pub(crate) fn is_pcs_root(dir: &Path) -> bool {
+    dir.join(ROOT_MARKER).is_file()
+        || [TMP_DIR, TRASH_DIR]
+            .iter()
+            .any(|n| dir.join(n).join(RESERVED_MARKER).is_file())
 }
 
 /// Creates a PCS-reserved directory with its ownership file and README. The caller has checked
 /// with `check_reserved_dir` that the name is free.
-pub(crate) fn create_reserved_dir(root: &Path, name: &str, readme: &str) -> PResult<PathBuf> {
+pub(crate) fn create_reserved_dir(
+    root: &Path,
+    name: &str,
+    readme: &str,
+    root_id: &[u8; 16],
+) -> PResult<PathBuf> {
     let dir = root.join(name);
     let marker = dir.join(RESERVED_MARKER);
     fs::create_dir(&dir).map_err(io_err)?;
     let mut m = Meta::new("reserved");
-    m.set("name", name);
+    m.set("name", name).set("root_id", hex(root_id));
     write_new_file(&marker, &m.serialize())?;
     write_new_file(&dir.join(README), readme)?;
     Ok(dir)
@@ -191,21 +211,50 @@ impl LocalDiskProvider {
         if !root.is_dir() {
             return Err(ProviderError::Permanent("root is not a directory".into()));
         }
+        // One provider instance owns exactly one root. A root inside another PCS root's tree would
+        // share or shadow that root's namespace, so it is refused (M2.4 review item 2).
+        if root.ancestors().skip(1).any(is_pcs_root) {
+            // The message names no path: absolute paths stay out of errors and logs.
+            return Err(ProviderError::Permanent(
+                "this folder is inside another PCS storage location; nested roots are not supported"
+                    .into(),
+            ));
+        }
+        // Everything is checked before anything is created, so a refused folder stays unchanged.
+        let marker = root.join(ROOT_MARKER);
+        let managed_id = if kind == RootKind::Managed && marker.exists() {
+            let text = fs::read_to_string(&marker).map_err(io_err)?;
+            let m = Meta::parse(&text, "managed-root", &["format", "root_id"])
+                .map_err(|e| ProviderError::Permanent(e.to_string()))?;
+            Some(parse_root_id(&m).ok_or_else(|| {
+                ProviderError::Permanent("the managed-root marker has no valid root id".into())
+            })?)
+        } else {
+            if kind == RootKind::Managed && fs::read_dir(&root).map_err(io_err)?.next().is_some() {
+                return Err(ProviderError::Permanent(
+                    "refusing to use a non-empty folder that is not a PCS managed root".into(),
+                ));
+            }
+            None
+        };
+        let tmp_id = check_reserved_dir(&root, TMP_DIR)?;
+        let trash_id = check_reserved_dir(&root, TRASH_DIR)?;
+        let known: Vec<[u8; 16]> = [managed_id, tmp_id, trash_id]
+            .into_iter()
+            .flatten()
+            .collect();
+        if known.windows(2).any(|w| w[0] != w[1]) {
+            return Err(ProviderError::Permanent(
+                "the PCS folders in this location belong to different roots (copied or merged \
+                 folders); nothing was changed"
+                    .into(),
+            ));
+        }
+        let root_id = known.first().copied().unwrap_or_else(crate::uid::unique_id);
         if kind == RootKind::Managed {
-            let marker = root.join(ROOT_MARKER);
-            if marker.exists() {
-                let text = fs::read_to_string(&marker).map_err(io_err)?;
-                Meta::parse(&text, "managed-root", &["format"])
-                    .map_err(|e| ProviderError::Permanent(e.to_string()))?;
-            } else {
-                let empty = fs::read_dir(&root).map_err(io_err)?.next().is_none();
-                if !empty {
-                    return Err(ProviderError::Permanent(
-                        "refusing to use a non-empty folder that is not a PCS managed root".into(),
-                    ));
-                }
+            if managed_id.is_none() {
                 let mut m = Meta::new("managed-root");
-                m.set("format", "1");
+                m.set("format", "1").set("root_id", hex(&root_id));
                 write_new_file(&marker, &m.serialize())?;
             }
             let objects = root.join(MANAGED_OBJECTS_DIR);
@@ -213,16 +262,14 @@ impl LocalDiskProvider {
                 fs::create_dir(&objects).map_err(io_err)?;
             }
         }
-        // Check every reserved name before creating any, so a refused folder stays unchanged (T-15).
-        let tmp_exists = check_reserved_dir(&root, TMP_DIR)?;
-        let trash_exists = check_reserved_dir(&root, TRASH_DIR)?;
-        if !tmp_exists {
-            create_reserved_dir(&root, TMP_DIR, TMP_README)?;
+        if tmp_id.is_none() {
+            create_reserved_dir(&root, TMP_DIR, TMP_README, &root_id)?;
         }
-        if !trash_exists {
-            create_reserved_dir(&root, TRASH_DIR, TRASH_README)?;
+        if trash_id.is_none() {
+            create_reserved_dir(&root, TRASH_DIR, TRASH_README, &root_id)?;
         }
         let shared = Arc::new(Shared {
+            root_id,
             root,
             kind,
             chunk: cfg.chunk,
@@ -235,6 +282,12 @@ impl LocalDiskProvider {
 
     pub fn root(&self) -> &Path {
         &self.shared.root
+    }
+
+    /// Stable identity of this root, kept in PCS marker files. One provider instance owns exactly
+    /// one root. The catalog can store it to recognize the root after the folder is moved.
+    pub fn root_id(&self) -> [u8; 16] {
+        self.shared.root_id
     }
 
     /// Test support: the worker pool.

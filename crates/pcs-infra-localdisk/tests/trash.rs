@@ -570,6 +570,180 @@ fn trash_of_a_missing_object_and_bad_references() {
     );
 }
 
+// ---- M2.4 review items 1 and 2: trash ids and root identity ----
+
+#[test]
+fn trash_ids_are_random_operation_ids_and_never_reused() {
+    let dir = TestDir::new("ld-tid");
+    let p = open_managed(&dir);
+    let (loc, _) = seed(&p, &dir, 1, 10);
+    let mut seen = Vec::new();
+    for _ in 0..5 {
+        let t = trash(&p, &loc);
+        let name = std::str::from_utf8(&t.0).unwrap().to_string();
+        assert_eq!(name.len(), 33, "{name}");
+        assert!(name.starts_with('t') && name[1..].chars().all(|c| c.is_ascii_hexdigit()));
+        assert!(
+            !name.contains(&hex_id(&loc)),
+            "the id does not encode the object"
+        );
+        assert!(!seen.contains(&t), "a new id per trash operation");
+        // The creation time is kept separately.
+        assert!(
+            journal(&item_dir(p.root(), &t))["trashed_at"]
+                .parse::<i64>()
+                .unwrap()
+                > 0
+        );
+        restore(&p, &t, None).unwrap();
+        seen.push(t);
+    }
+    for old in &seen {
+        assert_eq!(
+            restore(&p, old, None),
+            Err(ProviderError::NotFound),
+            "stale refs name nothing"
+        );
+    }
+}
+
+fn hex_id(loc: &ProviderLocator) -> String {
+    match pcs_infra_localdisk::locator::Locator::decode(loc).unwrap() {
+        pcs_infra_localdisk::locator::Locator::Managed(id) => {
+            pcs_infra_localdisk::locator::hex(&id)
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+fn marker_root_id(path: &Path) -> String {
+    let text = std::fs::read_to_string(path).unwrap();
+    text.lines()
+        .find_map(|l| l.strip_prefix("root_id="))
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn root_identity_is_stable_and_shared_by_all_markers() {
+    let dir = TestDir::new("ld-rootid");
+    let root = managed_root(&dir);
+    let p = open_managed(&dir);
+    let id = pcs_infra_localdisk::locator::hex(&p.root_id());
+    drop(p);
+    assert_eq!(marker_root_id(&root.join("PCS-ROOT.pcs")), id);
+    assert_eq!(marker_root_id(&root.join(".pcs-tmp/PCS-RESERVED.pcs")), id);
+    assert_eq!(
+        marker_root_id(&root.join(TRASH_DIR).join("PCS-RESERVED.pcs")),
+        id
+    );
+    let (p, _) = reopen(&root, Arc::new(NoHooks));
+    assert_eq!(
+        pcs_infra_localdisk::locator::hex(&p.root_id()),
+        id,
+        "stable"
+    );
+    let (loc, _) = seed(&p, &dir, 1, 10);
+    let t = trash(&p, &loc);
+    assert_eq!(journal(&item_dir(&root, &t))["root_id"], id);
+
+    // A different root has a different id.
+    let other = TestDir::new("ld-rootid2");
+    assert_ne!(open_managed(&other).root_id(), p.root_id());
+}
+
+#[test]
+fn mixed_root_identities_are_refused_and_nothing_changes() {
+    let a = TestDir::new("ld-mix-a");
+    let b = TestDir::new("ld-mix-b");
+    drop(open_managed(&a));
+    drop(open_managed(&b));
+    let (ra, rb) = (managed_root(&a), managed_root(&b));
+    // Replace B's trash ownership file with A's: the folders now claim different roots.
+    let a_marker = std::fs::read(ra.join(TRASH_DIR).join("PCS-RESERVED.pcs")).unwrap();
+    std::fs::write(rb.join(TRASH_DIR).join("PCS-RESERVED.pcs"), &a_marker).unwrap();
+    let before = every_file(&rb);
+    let r = LocalDiskProvider::open(
+        &rb,
+        RootKind::Managed,
+        LocalDiskConfig::default(),
+        Arc::new(NoHooks),
+    );
+    assert!(matches!(r, Err(ProviderError::Permanent(_))), "{r:?}");
+    assert_eq!(every_file(&rb), before);
+}
+
+#[test]
+fn nested_roots_are_refused() {
+    let dir = TestDir::new("ld-nest");
+    let p = open_managed(&dir);
+    let inner = p.root().join("objects");
+    drop(p);
+    for kind in [RootKind::Managed, RootKind::UserDirectory] {
+        let r =
+            LocalDiskProvider::open(&inner, kind, LocalDiskConfig::default(), Arc::new(NoHooks));
+        assert!(
+            matches!(r, Err(ProviderError::Permanent(_))),
+            "{kind:?}: {r:?}"
+        );
+    }
+    // A user directory inside another user directory root.
+    let user = TestDir::new("ld-nest-user");
+    user.write("sub/a.txt", b"a");
+    drop(
+        LocalDiskProvider::open(
+            user.path(),
+            RootKind::UserDirectory,
+            LocalDiskConfig::default(),
+            Arc::new(NoHooks),
+        )
+        .unwrap(),
+    );
+    let r = LocalDiskProvider::open(
+        &user.path().join("sub"),
+        RootKind::UserDirectory,
+        LocalDiskConfig::default(),
+        Arc::new(NoHooks),
+    );
+    assert!(matches!(r, Err(ProviderError::Permanent(_))), "{r:?}");
+    assert!(
+        !user.path().join("sub").join(TRASH_DIR).exists(),
+        "nothing created"
+    );
+}
+
+#[test]
+fn a_trash_item_copied_from_another_root_is_never_acted_on() {
+    let a = TestDir::new("ld-foreign-a");
+    let b = TestDir::new("ld-foreign-b");
+    let pa = open_managed(&a);
+    let (loc, _) = seed(&pa, &a, 1, 10);
+    let t = trash(&pa, &loc);
+    // Put B's id into a crashed-looking journal state to show recovery leaves it alone.
+    let pb = open_managed(&b);
+    let rb = pb.root().to_path_buf();
+    drop(pb);
+    let src = item_dir(pa.root(), &t);
+    let dst = item_dir(&rb, &t);
+    std::fs::create_dir(&dst).unwrap();
+    for f in ["meta.pcs", "payload"] {
+        std::fs::copy(src.join(f), dst.join(f)).unwrap();
+    }
+    let text = std::fs::read_to_string(dst.join("meta.pcs")).unwrap();
+    std::fs::write(
+        dst.join("meta.pcs"),
+        text.replace("state=TRASHED", "state=PURGING"),
+    )
+    .unwrap();
+    let before = every_file(&rb);
+    let (pb, report) = reopen(&rb, Arc::new(NoHooks));
+    assert!(report.trash_notes[0].contains("another root"), "{report:?}");
+    assert_eq!(every_file(&rb), before, "recovery did not purge it");
+    let items = trash_list(&pb);
+    assert_eq!(items[0].state, TrashItemState::Damaged);
+    assert!(restore(&pb, &t, None).is_err(), "needs an explicit target");
+}
+
 // ---- T-11 / AT-8: interrupted operations and recovery (local-disk-provider.md section 5.5) ----
 
 #[test]
