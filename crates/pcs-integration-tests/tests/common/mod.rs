@@ -17,14 +17,16 @@ use pcs_testkit::{block_on, SeqIds, StepClock, TestDir};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+/// Fields drop in declaration order: the store and the provider close their files before the
+/// directories that contain them are removed.
 pub struct Env {
-    pub db_dir: TestDir,
-    pub src: TestDir,
     pub store: SqliteStore,
     pub provider: LocalDiskProvider,
     pub ids: SeqIds,
     pub clock: StepClock,
     pub target: ImportTarget,
+    pub src: TestDir,
+    pub db_dir: TestDir,
 }
 
 pub fn id(prefix: u8, n: u8) -> [u8; 16] {

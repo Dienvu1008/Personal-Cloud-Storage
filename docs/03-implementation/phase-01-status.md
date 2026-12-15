@@ -2,14 +2,14 @@
 
 **Phase 01 is NOT complete.** This document tracks progress by milestone. A milestone is complete only when its acceptance criteria are verified, with the evidence recorded in `docs/evidence/step5/`.
 
-Current state: **M1 accepted** (checkpoint `05c3d9f`). **M2 conditionally approved**, waiting for the C-3 dependency approval. No M2 code exists yet.
+Current state: **M1 accepted** (checkpoint `05c3d9f`). **M2 implemented** in sub-checkpoints M2.0 to M2.6 and **awaiting your review** ([m2.6 report](../evidence/step6/m2.6-large-file-and-m2-report.md)). M3 is not started.
 
 ## 1. Milestones (your Step 5 instruction)
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1** Foundation stabilization | Workspace, domain, ports, SQLite, formatting, lint, dependency boundaries, build configuration | **Checkpoint reached.** See section 3 |
-| M2 | Local Disk provider | **Conditionally approved.** Designs, acceptance criteria and test cases ready ([m2-plan.md](m2-plan.md)). Implementation waits for your approval of the C-3 dependency list |
+| M2 | Local Disk provider | **Implemented, awaiting review.** Acceptance criteria M2-A1 to M2-A8 assessed in the [M2 report](../evidence/step6/m2.6-large-file-and-m2-report.md). Evidence per sub-checkpoint in `docs/evidence/step6/` |
 | M3 | Application services and transfer engine | Not started |
 | M4 | Cryptography, key hierarchy, recovery manifest | Not started |
 | M5 | Flutter shell and Rust bridge | Not started |
@@ -21,15 +21,16 @@ The workspace must build, format-check, lint clean and pass its tests at every m
 
 | Crate | Status | Contents | Tests |
 |---|---|---|---|
-| `pcs-domain` | **Implemented (M1 scope)** | Ids, names, hashes, `Secret<T>`, catalog (`Owner`, `Folder`, `FileAsset`, `FileEntry`), storage (`Account`, `StorageProvider`, `StorageObject`, `EncryptionMeta`), delete scopes and plans, conflicts, key metadata and recovery state, transfer state model with guards G-1 to G-8 | 18 unit tests including a model-based random-event test |
-| `pcs-ports` | **Implemented (interfaces only)** | Repository traits and `Store` unit of work, provider contract, crypto ports, runtime ports (clock, ids, random, failpoints, cancellation, device key store) | None (interfaces). Exercised through `pcs-infra-sqlite` |
-| `pcs-infra-sqlite` | **Implemented (M1 scope)** | Migrations 1 and 2, migration runner with checksums, backup-before-migrate, verified backups, restore without deleting the damaged file, repositories for every port, nonce ledger | 12 repository tests, 7 migration tests |
-| `arch-lint` (tools) | **Implemented** | Dependency-boundary and source rules R1 to R6 over `cargo metadata` | 7 tests (passes on the real workspace, fails on six kinds of deliberate violation) |
-| `pcs-infra-localdisk` | **Stub** (M2) | Doc comment and `forbid(unsafe_code)` only | – |
-| `pcs-application` | **Stub** (M3) | – | – |
+| `pcs-domain` | **Implemented (M1 + M2 scope)** | M1 content plus NFC names, Unicode 18.0.0 default case folding (vendored, pinned), case policy, collision classification, trash states, `SourceFingerprint` | 34 unit tests |
+| `pcs-ports` | **Implemented (interfaces only)** | Repository traits and `Store` unit of work, async provider contract v1, `DirectoryScan`, crypto ports, runtime ports | 1 unit test; exercised by the provider, SQLite and integration tests |
+| `pcs-infra-sqlite` | **Implemented (M2 scope)** | Migrations 1 to 4 (checksums pinned), runner with backup-before-migrate and foreign-key-checked rebuilds, repositories including lookup by locator and source fingerprints | 12 repository, 10 migration, 3 name tests |
+| `pcs-infra-localdisk` | **Implemented (M2)** | Managed and user-directory roots, bounded worker pool, crash-safe put, journaled trash, restore and purge, recovery scan, root identity, directory scan | 16 unit, 61 integration tests, plus 1 ignored 4 GiB test |
+| `pcs-application` | **`import` only (M2.5, O-2)** | Directory import and fast and deep rescans. Everything else is M3 | Tested in `pcs-integration-tests` |
+| `pcs-integration-tests` | **Test-only (D-2)** | Real SQLite and real Local Disk roots, dev-dependencies only, `publish = false` | 17 tests, plus 1 ignored 4 GiB import test |
+| `pcs-testkit` | **Implemented (M2 scope)** | `block_on`, gates, counting wakers, `TestDir`, deterministic ids, clock and failpoints, `FakeProvider`, provider contract suite | 7 tests |
+| `arch-lint` (tools) | **Implemented** | Rules R1 to R8 (R7 async runtimes, R8 test-only composition) | 10 tests |
 | `pcs-infra-crypto` | **Stub** (M4) | – | – |
 | `pcs-core-api` | **Stub** (M5) | – | – |
-| `pcs-testkit` | **Stub** (filled by M2/M3) | – | – |
 
 Stubs declare only their intended internal layering edges and **no external crates**, so the dependency graph shows only what is actually used.
 

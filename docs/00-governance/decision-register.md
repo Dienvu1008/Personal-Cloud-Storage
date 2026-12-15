@@ -94,6 +94,19 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 
 **Vendored data (disclosed for your review, not a crate):** the official Unicode `CaseFolding-18.0.0.txt` (Unicode-3.0, an allowed license), pinned by SHA-256. It is the source of the O-1 case folding and avoids adding a case-folding crate.
 
+### 1.3d Approved in your M2.5 design review
+
+| ID | Decision | Conditions | Documented in |
+|---|---|---|---|
+| D-1 | Separate `DirectoryScan` port for Local Disk user-directory imports. No filesystem fields in `StorageProvider` | Opaque locators, raw path components, NFC only in the application, no absolute paths as identity, structured skip reasons, no link or reparse-point following, no traversal outside the root, bounded-memory enumeration, no sensitive absolute paths in messages | local-disk-provider.md §7, `pcs-ports::scan` |
+| D-2 | Test-only crate `pcs-integration-tests` (`publish = false`) may depend on application, sqlite, localdisk and testkit. No infrastructure in `pcs-application`, not even as dev-dependencies | Narrow documented lint exception only | arch-lint R8 |
+| D-3 | `find_object_by_locator(provider_id, locator)` on the configured provider instance | Unique index plus transaction semantics; on a uniqueness conflict, roll back, reload and reconcile; never a second mapping | data-model.md §3a, local-disk-provider.md §7 |
+| D-4 | Fast rescan (default, metadata comparison, re-hash on change) and deep verification (re-hash all). Full re-hash on every rescan rejected | Matching metadata is not content verification; freshness separate from integrity; documented same-size limitation; initial import hashes fully; 4 GiB bounded memory applies | data-model.md §3b, local-disk-provider.md §7 |
+| R-1 | Trash ids are collision-resistant operation ids, with creation time as separate metadata | No unapproved dependency | local-disk-provider.md §5.1 |
+| R-2 | Trash namespace identity | Stable provider-owned root identity, or constrain to one root | local-disk-provider.md §5.1 (one root per instance, `root_id`, nested roots refused) |
+| R-3 | T-1 stays deferred to M3 and is not counted as an M2 test | – | m2.4a evidence |
+| R-5 | Simulated cross-volume errors are reported as simulated, never as second-volume validation | – | m2.4 and m2.4a evidence |
+
 ### 1.4 Installation constraints (approved, apply to every install action)
 
 1. Keep all approved dependencies under `D:\dev` where applicable.
@@ -128,8 +141,8 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | PD-07 | Large-file policy | [0008](../adr/0008-large-file-policy.md) | Not yet reviewed |
 | PD-08 | Manifest format details | [0009](../adr/0009-recovery-manifest.md) | Direction approved |
 | PD-09 | Key architecture details (KEK model approved in direction, implemented and tested in Phase 01) | [0010](../adr/0010-key-management-and-recovery.md) | Revised per your Step 4 instruction. Accepted on your approval |
-| PD-19 | Phase 01 conventions and the nine open items C-1..C-9 (synchronous ports, BIP-39 wordlist source, crate list, Unicode normalization, local delete behavior, Android CI, Flutter template packages, SQLite connection model, passphrase slot and encrypted manifest) | [0018](../adr/0018-phase-01-implementation-conventions.md) | C-1 decided (modified), C-4 approved, C-5 approved with conditions. **C-3 awaiting approval.** C-2, C-6 to C-9 open |
-| PD-20 | Phase 01 milestone plan M1 to M6 (your Step 5 instruction) and the source editing discipline | [phase-01-status.md](../03-implementation/phase-01-status.md) | M1 checkpoint reached. M2 waits for your approval |
+| PD-19 | Phase 01 conventions and the nine open items C-1..C-9 (synchronous ports, BIP-39 wordlist source, crate list, Unicode normalization, local delete behavior, Android CI, Flutter template packages, SQLite connection model, passphrase slot and encrypted manifest) | [0018](../adr/0018-phase-01-implementation-conventions.md) | C-1 decided (modified), C-3 approved (§1.3c), C-4 approved, C-5 approved with conditions. C-2, C-6 to C-9 open |
+| PD-20 | Phase 01 milestone plan M1 to M6 (your Step 5 instruction) and the source editing discipline | [phase-01-status.md](../03-implementation/phase-01-status.md) | M1 checkpoint reached. M2 implemented and awaiting your review (m2.6 report). M3 not started |
 | PD-10 | Transfer state model details | [0011](../adr/0011-transfer-state-machine-and-background-execution.md) | Direction approved |
 | PD-11 | Compliance gate procedure | [0012](../adr/0012-telegram-compliance-gate.md) | Not yet reviewed |
 | PD-12 | Telegram storage layout details | [0013](../adr/0013-telegram-storage-layout-and-remote-mapping.md) | Direction approved |
