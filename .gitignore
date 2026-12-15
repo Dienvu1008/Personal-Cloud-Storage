@@ -1,0 +1,67 @@
+# Secrets and credentials (never commit)
+.env
+.env.*
+*.env
+.env.local
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+*api_hash*
+*api_id*
+telegram-credentials*
+local.properties
+key.properties
+
+# Telegram / TDLib runtime state and sessions
+tdlib/
+tdlib-db/
+td.binlog
+*.binlog
+**/td_db/
+**/tdlib_files/
+
+# Application runtime data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.pcsm
+*.pcsk
+data/
+cache/
+
+# Native build outputs and large binaries (built from pinned sources)
+native/**/build/
+native/**/out/
+*.dll
+*.so
+*.dylib
+*.a
+*.lib
+*.exe
+
+# Rust
+target/
+
+# Flutter / Dart
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+build/
+.pub-cache/
+
+# IDE / OS
+.idea/
+.vscode/
+*.iml
+Thumbs.db
+.DS_Store
+
+# Benchmark and test artifacts
+bench-output/
+*.profraw
