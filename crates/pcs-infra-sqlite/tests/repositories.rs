@@ -37,7 +37,7 @@ fn fx() -> Fx {
             updated_at: 1,
             revision: 1,
         })?;
-        r.insert_folder(&Folder::new_root(root, owner, 1))?;
+        r.insert_folder(&Folder::new_root(root, owner, CasePolicy::Insensitive, 1))?;
         r.insert_account(&Account {
             account_id: AccountId::from_uuid(u(3)),
             owner_id: owner,
@@ -90,6 +90,7 @@ fn add_file(f: &Fx, n: u128, name: &str) -> (FileAsset, FileEntry) {
         f.root,
         name,
         EntryKind::Primary,
+        CasePolicy::Insensitive,
         5,
     )
     .unwrap();
@@ -131,6 +132,7 @@ fn foreign_keys_are_enforced() {
         f.root,
         "x",
         EntryKind::Primary,
+        CasePolicy::Insensitive,
         1,
     )
     .unwrap();
@@ -154,6 +156,7 @@ fn sibling_names_are_unique_among_live_entries_but_reusable_after_trash() {
         f.root,
         "report.PDF",
         EntryKind::Primary,
+        CasePolicy::Insensitive,
         1,
     )
     .unwrap();

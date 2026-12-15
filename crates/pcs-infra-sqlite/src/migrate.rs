@@ -10,6 +10,9 @@ pub struct Migration {
     pub version: u32,
     pub name: &'static str,
     pub sql: &'static str,
+    /// Table rebuild: run with foreign keys disabled and verify them before commit.
+    /// Not part of the checksum (the checksum covers the SQL text only).
+    pub foreign_keys_off: bool,
 }
 
 pub const MIGRATIONS: &[Migration] = &[
@@ -17,11 +20,19 @@ pub const MIGRATIONS: &[Migration] = &[
         version: 1,
         name: "initial",
         sql: include_str!("../sql/0001_initial.sql"),
+        foreign_keys_off: false,
     },
     Migration {
         version: 2,
         name: "keys_conflicts_audit",
         sql: include_str!("../sql/0002_keys_conflicts_audit.sql"),
+        foreign_keys_off: false,
+    },
+    Migration {
+        version: 3,
+        name: "trash_state_locator_unique_case_policy",
+        sql: include_str!("../sql/0003_trash_state_locator_unique_case_policy.sql"),
+        foreign_keys_off: true,
     },
 ];
 
@@ -137,27 +148,74 @@ pub fn migrate(
         }
     }
     for m in pending {
-        let tx = conn.transaction()?;
-        let result = tx.execute_batch(m.sql).and_then(|_| {
-            tx.execute("INSERT INTO schema_migrations(version, name, checksum, applied_at) VALUES (?1, ?2, ?3, ?4)", rusqlite::params![m.version, m.name, checksum(m.sql), now_ms])
-        });
-        match result {
-            Ok(_) => {
-                tx.commit()?;
+        let outcome = apply_one(conn, m, now_ms);
+        // Foreign keys are always switched back on and verified, whatever the outcome.
+        if m.foreign_keys_off {
+            restore_foreign_keys(conn)?;
+        }
+        match outcome {
+            Ok(()) => {
                 report.applied.push(m.version);
                 report.to_version = m.version;
             }
-            Err(e) => {
-                drop(tx); // rolls back: the schema stays at the previous version
+            Err(reason) => {
                 return Err(MigrationError::Failed {
                     version: m.version,
                     name: m.name.into(),
-                    reason: e.to_string(),
+                    reason,
                 });
             }
         }
     }
     Ok(report)
+}
+
+/// Runs one migration in its own transaction. On error the transaction is rolled back.
+///
+/// `foreign_keys_off` migrations follow SQLite's documented table-rebuild procedure: foreign keys
+/// are disabled before the transaction (the pragma has no effect inside one), and
+/// `PRAGMA foreign_key_check` must report nothing before the transaction commits.
+fn apply_one(conn: &mut Connection, m: &Migration, now_ms: i64) -> Result<(), String> {
+    if m.foreign_keys_off {
+        conn.execute_batch("PRAGMA foreign_keys = OFF;")
+            .map_err(|e| e.to_string())?;
+    }
+    let tx = conn.transaction().map_err(|e| e.to_string())?;
+    tx.execute_batch(m.sql).map_err(|e| e.to_string())?;
+    if m.foreign_keys_off {
+        let violations = {
+            let mut st = tx
+                .prepare("PRAGMA foreign_key_check")
+                .map_err(|e| e.to_string())?;
+            let n = st
+                .query_map([], |_| Ok(()))
+                .map_err(|e| e.to_string())?
+                .count();
+            n
+        };
+        if violations > 0 {
+            return Err(format!(
+                "foreign_key_check reported {violations} violations"
+            ));
+        }
+    }
+    tx.execute(
+        "INSERT INTO schema_migrations(version, name, checksum, applied_at) VALUES (?1, ?2, ?3, ?4)",
+        rusqlite::params![m.version, m.name, checksum(m.sql), now_ms],
+    )
+    .map_err(|e| e.to_string())?;
+    tx.commit().map_err(|e| e.to_string())
+}
+
+fn restore_foreign_keys(conn: &Connection) -> Result<(), MigrationError> {
+    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
+    let on: i64 = conn.query_row("PRAGMA foreign_keys", [], |r| r.get(0))?;
+    if on != 1 {
+        return Err(MigrationError::Db(
+            "foreign keys could not be re-enabled after a migration".into(),
+        ));
+    }
+    Ok(())
 }
 
 pub fn backup_path_for(db: &Path, from: u32, to: u32) -> PathBuf {

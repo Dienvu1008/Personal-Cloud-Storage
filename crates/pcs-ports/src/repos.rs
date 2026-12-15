@@ -37,6 +37,15 @@ pub struct EntryCursor {
 pub trait CatalogRepository {
     fn insert_owner(&self, o: &Owner) -> Result<(), RepoError>;
     fn first_owner(&self) -> Result<Option<Owner>, RepoError>;
+    /// The owner's case policy for logical names. `CasePolicy::default()` (insensitive) when unset (O-1).
+    fn case_policy(&self, owner: OwnerId) -> Result<CasePolicy, RepoError>;
+    /// Records the policy explicitly. Changing it when entries exist needs a key-recomputing migration (not provided).
+    fn set_case_policy(
+        &self,
+        owner: OwnerId,
+        policy: CasePolicy,
+        now: Millis,
+    ) -> Result<(), RepoError>;
 
     fn insert_folder(&self, f: &Folder) -> Result<(), RepoError>;
     fn update_folder(&self, f: &Folder) -> Result<(), RepoError>;

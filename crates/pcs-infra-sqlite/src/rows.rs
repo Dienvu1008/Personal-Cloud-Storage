@@ -166,7 +166,7 @@ fn provider_from(r: &Row) -> rusqlite::Result<StorageProvider> {
         revision: uint(r, 9)?,
     })
 }
-const OBJECT_COLS: &str = "storage_object_id, asset_id, asset_version, provider_id, locator, locator_version, layout, size_bytes, plaintext_hash, payload_hash, encryption_mode, key_id, scheme_version, envelope_version, wrap_nonce, wrapped_dek, intent_marker, state, verification, verified_at, created_at, updated_at, revision";
+const OBJECT_COLS: &str = "storage_object_id, asset_id, asset_version, provider_id, locator, locator_version, layout, size_bytes, plaintext_hash, payload_hash, encryption_mode, key_id, scheme_version, envelope_version, wrap_nonce, wrapped_dek, intent_marker, state, verification, verified_at, created_at, updated_at, revision, trash_ref";
 fn object_from(r: &Row) -> rusqlite::Result<StorageObject> {
     let key_id = opt_id16(r, 11)?.map(KeyId::from_bytes);
     let encryption = match key_id {
@@ -195,6 +195,7 @@ fn object_from(r: &Row) -> rusqlite::Result<StorageObject> {
         encryption,
         intent_marker: r.get(16)?,
         state: en(r, 17, ObjectState::parse)?,
+        trash_ref: r.get(23)?,
         verification: en(r, 18, Verification::parse)?,
         verified_at: r.get(19)?,
         created_at: r.get(20)?,
@@ -295,6 +296,26 @@ impl CatalogRepository for SqliteRepos<'_> {
     }
     fn first_owner(&self) -> Result<Option<Owner>, RepoError> {
         self.one("SELECT owner_id, display_name, created_at, updated_at, revision FROM owners ORDER BY created_at, owner_id LIMIT 1", [], owner_from)
+    }
+    fn case_policy(&self, owner: OwnerId) -> Result<CasePolicy, RepoError> {
+        let p = self.one(
+            "SELECT case_policy FROM owner_settings WHERE owner_id=?1",
+            params![b(owner.as_bytes())],
+            |r| en(r, 0, CasePolicy::parse),
+        )?;
+        Ok(p.unwrap_or_default())
+    }
+    fn set_case_policy(
+        &self,
+        owner: OwnerId,
+        policy: CasePolicy,
+        now: Millis,
+    ) -> Result<(), RepoError> {
+        self.exec(
+            "INSERT INTO owner_settings(owner_id, case_policy, updated_at) VALUES (?1,?2,?3) ON CONFLICT(owner_id) DO UPDATE SET case_policy=excluded.case_policy, updated_at=excluded.updated_at",
+            params![b(owner.as_bytes()), policy.as_str(), now],
+        )?;
+        Ok(())
     }
 
     fn insert_folder(&self, f: &Folder) -> Result<(), RepoError> {
@@ -458,17 +479,17 @@ impl StorageRepository for SqliteRepos<'_> {
 
     fn insert_object(&self, o: &StorageObject) -> Result<(), RepoError> {
         let e = o.encryption.as_ref();
-        self.exec(&format!("INSERT INTO storage_objects({OBJECT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)"), params![
+        self.exec(&format!("INSERT INTO storage_objects({OBJECT_COLS}) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)"), params![
             b(o.storage_object_id.as_bytes()), b(o.asset_id.as_bytes()), o.asset_version, b(o.provider_id.as_bytes()), o.locator.as_ref().map(|l| l.0.clone()), o.locator_version, o.layout.as_str(), i64_of(o.size_bytes)?,
             o.plaintext_hash.0.to_vec(), hash_blob(&o.payload_hash), o.encryption_mode.as_str(), e.map(|e| b(e.key_id.as_bytes())), e.map(|e| e.scheme_version), e.map(|e| e.envelope_version), e.map(|e| e.wrap_nonce.clone()), e.map(|e| e.wrapped_dek.clone()),
-            o.intent_marker, o.state.as_str(), o.verification.as_str(), o.verified_at, o.created_at, o.updated_at, i64_of(o.revision)?])?;
+            o.intent_marker, o.state.as_str(), o.verification.as_str(), o.verified_at, o.created_at, o.updated_at, i64_of(o.revision)?, o.trash_ref])?;
         Ok(())
     }
     fn update_object(&self, o: &StorageObject) -> Result<(), RepoError> {
         let e = o.encryption.as_ref();
-        let n = self.exec("UPDATE storage_objects SET locator=?2, size_bytes=?3, payload_hash=?4, encryption_mode=?5, key_id=?6, scheme_version=?7, envelope_version=?8, wrap_nonce=?9, wrapped_dek=?10, state=?11, verification=?12, verified_at=?13, updated_at=?14, revision=?15 WHERE storage_object_id=?1", params![
+        let n = self.exec("UPDATE storage_objects SET locator=?2, size_bytes=?3, payload_hash=?4, encryption_mode=?5, key_id=?6, scheme_version=?7, envelope_version=?8, wrap_nonce=?9, wrapped_dek=?10, state=?11, verification=?12, verified_at=?13, updated_at=?14, revision=?15, trash_ref=?16 WHERE storage_object_id=?1", params![
             b(o.storage_object_id.as_bytes()), o.locator.as_ref().map(|l| l.0.clone()), i64_of(o.size_bytes)?, hash_blob(&o.payload_hash), o.encryption_mode.as_str(), e.map(|e| b(e.key_id.as_bytes())), e.map(|e| e.scheme_version), e.map(|e| e.envelope_version), e.map(|e| e.wrap_nonce.clone()), e.map(|e| e.wrapped_dek.clone()),
-            o.state.as_str(), o.verification.as_str(), o.verified_at, o.updated_at, i64_of(o.revision)?])?;
+            o.state.as_str(), o.verification.as_str(), o.verified_at, o.updated_at, i64_of(o.revision)?, o.trash_ref])?;
         Self::expect_one(n, "storage object")
     }
     fn get_object(&self, id: StorageObjectId) -> Result<Option<StorageObject>, RepoError> {

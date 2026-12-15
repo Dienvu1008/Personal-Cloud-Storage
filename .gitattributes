@@ -6,6 +6,9 @@
 *.cmd text eol=crlf
 *.bat text eol=crlf
 
+# Vendored data pinned by SHA-256: stored and checked out byte for byte, never converted.
+crates/pcs-domain/data/** -text
+
 # Binary content, never converted.
 *.db binary
 *.png binary

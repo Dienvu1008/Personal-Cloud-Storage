@@ -6,6 +6,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+pub mod casefold;
 pub mod catalog;
 pub mod conflict;
 pub mod delete;

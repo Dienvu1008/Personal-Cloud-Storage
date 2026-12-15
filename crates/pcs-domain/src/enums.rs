@@ -25,7 +25,7 @@ str_enum!(EntryStatus { Active = "ACTIVE", Trashed = "TRASHED", Purged = "PURGED
 str_enum!(EntryKind { Primary = "PRIMARY", Reference = "REFERENCE" });
 str_enum!(Layout { Whole = "WHOLE" });
 str_enum!(EncryptionMode { None = "NONE", PcsEnvelopeV1 = "PCS_ENVELOPE_V1" });
-str_enum!(ObjectState { Pending = "PENDING", Present = "PRESENT", Missing = "MISSING", Unknown = "UNKNOWN", Deleting = "DELETING", Deleted = "DELETED" });
+str_enum!(ObjectState { Pending = "PENDING", Present = "PRESENT", Missing = "MISSING", Unknown = "UNKNOWN", Trashed = "TRASHED", Deleting = "DELETING", Deleted = "DELETED" });
 str_enum!(Verification { Unverified = "UNVERIFIED", VerifiedSize = "VERIFIED_SIZE", VerifiedHash = "VERIFIED_HASH", Failed = "FAILED" });
 str_enum!(Operation { Upload = "UPLOAD", Download = "DOWNLOAD", Verify = "VERIFY", DeleteRemote = "DELETE_REMOTE" });
 str_enum!(Lifecycle { Active = "ACTIVE", Completed = "COMPLETED", Failed = "FAILED", Cancelled = "CANCELLED" });
@@ -38,10 +38,22 @@ str_enum!(ConflictKind {
     RemoteMissing = "REMOTE_MISSING", RemoteSizeMismatch = "REMOTE_SIZE_MISMATCH", RemoteHashMismatch = "REMOTE_HASH_MISMATCH",
     RemoteDuplicate = "REMOTE_DUPLICATE", LocalMissing = "LOCAL_MISSING", UploadOutcomeUnknown = "UPLOAD_OUTCOME_UNKNOWN",
     KeyUnavailable = "KEY_UNAVAILABLE", OrphanRemote = "ORPHAN_REMOTE",
+    NameCollision = "NAME_COLLISION", LocalModified = "LOCAL_MODIFIED", TrashDamaged = "TRASH_DAMAGED",
 });
 str_enum!(ConflictState { Open = "OPEN", Resolved = "RESOLVED", Dismissed = "DISMISSED" });
 str_enum!(RecoveryState { NotConfigured = "NOT_CONFIGURED", KeyGenerated = "KEY_GENERATED", Confirmed = "CONFIRMED", NeedsAttention = "NEEDS_ATTENTION" });
 str_enum!(KeyGenState { Active = "ACTIVE", Retired = "RETIRED" });
+str_enum!(
+    /// Case policy for logical-name uniqueness (O-1). Separate from NFC and from physical file systems.
+    CasePolicy { Insensitive = "INSENSITIVE", Sensitive = "SENSITIVE" }
+);
+
+impl Default for CasePolicy {
+    /// Approved default (O-1).
+    fn default() -> Self {
+        CasePolicy::Insensitive
+    }
+}
 
 #[cfg(test)]
 mod tests {

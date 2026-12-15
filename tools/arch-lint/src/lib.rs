@@ -14,7 +14,14 @@ pub const PROTECTED: [&str; 3] = ["pcs-domain", "pcs-ports", "pcs-application"];
 /// External crates each protected crate may depend on directly (normal and build dependencies).
 pub fn allowed_external(krate: &str) -> &'static [&'static str] {
     match krate {
-        "pcs-domain" => &["uuid", "serde", "thiserror", "zeroize"],
+        // unicode-normalization: approved C-3, pure Unicode algorithm, no I/O (C-4).
+        "pcs-domain" => &[
+            "uuid",
+            "serde",
+            "thiserror",
+            "zeroize",
+            "unicode-normalization",
+        ],
         "pcs-ports" => &["uuid", "serde", "thiserror"],
         // Grows in M3 (for example sha2, serde_json, tracing). Each addition is a reviewed change to this list.
         "pcs-application" => &[],

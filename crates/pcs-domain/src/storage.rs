@@ -75,6 +75,8 @@ pub struct StorageObject {
     pub encryption: Option<EncryptionMeta>,
     pub intent_marker: String,
     pub state: ObjectState,
+    /// Opaque, provider-owned reference to the trash item while `state == Trashed` (C-5).
+    pub trash_ref: Option<Vec<u8>>,
     pub verification: Verification,
     pub verified_at: Option<Millis>,
     pub created_at: Millis,
@@ -110,6 +112,7 @@ impl StorageObject {
             encryption: None,
             intent_marker: marker,
             state: ObjectState::Pending,
+            trash_ref: None,
             verification: Verification::Unverified,
             verified_at: None,
             created_at: now,
@@ -180,6 +183,49 @@ impl StorageObject {
         self.state = ObjectState::Unknown;
         self.touch(now);
     }
+    /// The provider moved the physical object into its trash (C-5). Only from `Present`.
+    pub fn mark_trashed(&mut self, trash_ref: Vec<u8>, now: Millis) -> Result<(), DomainError> {
+        if self.state != ObjectState::Present {
+            return Err(DomainError::IllegalTransition(format!(
+                "trash from {:?}",
+                self.state
+            )));
+        }
+        self.state = ObjectState::Trashed;
+        self.trash_ref = Some(trash_ref);
+        self.touch(now);
+        Ok(())
+    }
+    /// The provider restored the object. The locator may differ if it was restored elsewhere.
+    pub fn mark_restored(
+        &mut self,
+        locator: ProviderLocator,
+        now: Millis,
+    ) -> Result<(), DomainError> {
+        if self.state != ObjectState::Trashed {
+            return Err(DomainError::IllegalTransition(format!(
+                "restore from {:?}",
+                self.state
+            )));
+        }
+        self.state = ObjectState::Present;
+        self.locator = Some(locator);
+        self.trash_ref = None;
+        self.touch(now);
+        Ok(())
+    }
+    /// The provider permanently removed the trashed object. Only from `Trashed`.
+    pub fn mark_purged(&mut self, now: Millis) -> Result<(), DomainError> {
+        if self.state != ObjectState::Trashed {
+            return Err(DomainError::IllegalTransition(format!(
+                "purge from {:?}",
+                self.state
+            )));
+        }
+        self.state = ObjectState::Deleted;
+        self.touch(now);
+        Ok(())
+    }
     pub fn mark_deleting(&mut self, now: Millis) {
         self.state = ObjectState::Deleting;
         self.touch(now);
@@ -242,5 +288,31 @@ mod tests {
         assert_eq!(o.verification, Verification::VerifiedHash);
         o.record_verification(Verification::Failed, 4).unwrap();
         assert!(!o.is_valid_copy());
+    }
+    #[test]
+    fn trash_restore_and_purge_transitions_are_explicit() {
+        let mut o = obj();
+        assert!(
+            o.mark_trashed(vec![1], 1).is_err(),
+            "a pending object cannot be trashed"
+        );
+        o.mark_stored(ProviderLocator(vec![1]), 10, Sha256Digest([1; 32]), 1)
+            .unwrap();
+        assert!(o.mark_purged(2).is_err(), "purge only from trash");
+        o.mark_trashed(vec![9], 2).unwrap();
+        assert_eq!(o.state, ObjectState::Trashed);
+        assert!(
+            !o.is_valid_copy(),
+            "a trashed copy does not count as a valid copy"
+        );
+        o.mark_restored(ProviderLocator(vec![2]), 3).unwrap();
+        assert_eq!(
+            (o.state, o.trash_ref.clone(), o.locator.clone()),
+            (ObjectState::Present, None, Some(ProviderLocator(vec![2])))
+        );
+        o.mark_trashed(vec![9], 4).unwrap();
+        o.mark_purged(5).unwrap();
+        assert_eq!(o.state, ObjectState::Deleted);
+        assert!(o.mark_restored(ProviderLocator(vec![2]), 6).is_err());
     }
 }
