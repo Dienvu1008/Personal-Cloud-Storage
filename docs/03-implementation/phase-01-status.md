@@ -2,14 +2,14 @@
 
 **Phase 01 is NOT complete.** This document tracks progress by milestone. A milestone is complete only when its acceptance criteria are verified, with the evidence recorded in `docs/evidence/step5/`.
 
-Current state: **M1 (foundation stabilization) checkpoint.** M2 starts only after your approval.
+Current state: **M1 accepted** (checkpoint `05c3d9f`). **M2 conditionally approved**, waiting for the C-3 dependency approval. No M2 code exists yet.
 
 ## 1. Milestones (your Step 5 instruction)
 
 | Milestone | Scope | Status |
 |---|---|---|
 | **M1** Foundation stabilization | Workspace, domain, ports, SQLite, formatting, lint, dependency boundaries, build configuration | **Checkpoint reached.** See section 3 |
-| M2 | Local Disk provider | Not started. Waits for your approval and the ADR-0018 items marked "blocks M2" |
+| M2 | Local Disk provider | **Conditionally approved.** Designs, acceptance criteria and test cases ready ([m2-plan.md](m2-plan.md)). Implementation waits for your approval of the C-3 dependency list |
 | M3 | Application services and transfer engine | Not started |
 | M4 | Cryptography, key hierarchy, recovery manifest | Not started |
 | M5 | Flutter shell and Rust bridge | Not started |

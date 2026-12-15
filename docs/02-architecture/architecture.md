@@ -92,6 +92,8 @@ Rules:
 
 ## 6. Provider contract (refinement of spec §8)
 
+> **Superseded for implementation by [provider-contract.md](provider-contract.md) (C-1, as modified by you).** Provider operations are asynchronous and runtime-independent (std futures only). Domain rules and short repository operations stay synchronous. Physical deletion is `trash` plus a confirmed `purge`. The sketch below is kept for history.
+
 ```rust
 #[async_trait]
 pub trait StorageProvider: Send + Sync {

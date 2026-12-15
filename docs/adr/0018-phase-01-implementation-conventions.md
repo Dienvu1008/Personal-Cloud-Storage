@@ -1,6 +1,16 @@
 # ADR-0018: Phase 01 implementation conventions and open items C-1 to C-9
 
-Status: Proposed. **No item in section 3 is approved.** Each records what the code does today, or what I propose, and waits for your explicit decision. None changes a locked decision.
+Status: Proposed, with your decisions of the M1 review recorded below. Items not listed there remain unapproved.
+
+## 0. Decisions recorded (M1 review)
+
+| Item | Your decision | Where it is implemented |
+|---|---|---|
+| **C-1** | **MODIFIED.** Not synchronous-only. Domain rules and state transitions stay synchronous and deterministic. Short SQLite repository operations may stay synchronous. Storage provider operations with potentially long-running I/O must support asynchronous execution. Transfer orchestration owns cancellation, progress, checkpointing, retries and concurrency. No Tokio or other runtime in domain or ports. The Local Disk adapter may use bounded worker execution for blocking I/O. Define the async contract and its testing strategy before M2, and avoid a premature runtime dependency | [provider-contract.md](../02-architecture/provider-contract.md) |
+| **C-3** | **NOT APPROVED YET.** Present the exact list (name, version, purpose, owning crate, features, license, transitive impact, Windows and Android compatibility, essential or deferrable). Centralize workspace dependencies, commit `Cargo.lock`, keep `cargo-deny` checks, prefer fewer dependencies. No new external crate before approval | [dependency-list-c3.md](../02-architecture/dependency-list-c3.md) (awaiting approval) |
+| **C-4** | **APPROVED.** NFC for logical names, on creation and rename. Never alter physical paths or names of imported files. Detect NFC collisions and report an explicit conflict. Never merge or overwrite colliding entries. Case policy separate from NFC. Tests for composed and decomposed forms, collisions, rename, import, lookup | data-model.md section 1a. Tests N-1..N-10 in [m2-plan.md](../03-implementation/m2-plan.md) |
+| **C-5** | **APPROVED with conditions 1 to 10** (entry deletion never deletes shared content, logical and physical deletion separate, restore recovers logical state and physical object, confirmed purge, never silently delete the last valid copy, recoverable trash metadata, atomic same-volume rename, copy-and-verify across volumes, handle collisions, missing metadata, disk full and interruption, document the reserved namespace). PCS Trash is not a backup | [local-disk-provider.md](../02-architecture/local-disk-provider.md) sections 4 and 5. Tests T-1..T-16 |
+| C-2, C-6, C-7, C-8, C-9 | No decision yet | – |
 Locked decisions touched: LD-02, LD-06, LD-08, LD-21
 
 ## 1. Phase 01 scope (approved, not expanded)
@@ -144,13 +154,13 @@ Legend for "Blocks": the first milestone that cannot proceed without your decisi
 
 ### Summary
 
-| Item | Proposed | Blocks |
+| Item | Proposed / decided | Blocks |
 |---|---|---|
-| C-1 Synchronous ports | Yes, re-decide before Phase 03 | M2 |
-| C-2 BIP-39 wordlist | Vendor the official file, pinned by SHA-256 | M4 |
-| C-3 Crate list | Approve as listed | M2 |
-| C-4 Unicode normalization | NFC plus lower-case, before data exists | M2 |
-| C-5 Local delete | Provider-owned `.pcs-trash/` with explicit purge | M2 |
+| C-1 Execution model | **Decided (modified):** async provider contract, sync domain and repositories | M2 (contract defined) |
+| C-2 BIP-39 wordlist | Proposed: vendor the official file, pinned by SHA-256 | M4 |
+| C-3 Crate list | **Awaiting approval** of dependency-list-c3.md | M2 |
+| C-4 Unicode normalization | **Approved:** NFC, case policy separate | M2 |
+| C-5 Local delete | **Approved with conditions:** provider-owned `.pcs-trash/` with explicit purge | M2 |
 | C-6 Android CI | Defer to M6, interim local cross-compile clearly labelled | M6 |
 | C-7 Flutter template | `flutter_lints` only | M5 |
 | C-8 Connection model | One writer plus one reader | – |

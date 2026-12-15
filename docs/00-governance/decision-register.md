@@ -63,6 +63,18 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | A-1 | **Android: CI-first.** Do not install additional Android dependencies on the Windows machine yet. Prepare CI builds for TDLib Android ARM64, OpenSSL for Android, Rust Android target integration, with artifact and dependency checksums. Pin NDK, Rust target, TDLib commit, OpenSSL version and build configuration. | Distinguish a successful CI build from real-device validation. **Do not claim Android support validated until integration tests pass.** | native/android/, ADR-0015 |
 | T-1 | Telegram compliance gate **stays CLOSED**. No production adapter, no personal account, no login, no real data. The test-server spike remains a separate explicit authorization. | – | LD-07, LD-21 |
 
+### 1.3b Approved in your M1 review
+
+| ID | Decision | Condition or modification | Documented in |
+|---|---|---|---|
+| M1 | Checkpoint `05c3d9f` accepted as a Phase 01 foundation checkpoint. Phase 01 remains incomplete | – | phase-01-status.md |
+| C-1 | **Modified:** synchronous domain and short repository operations; asynchronous provider operations; orchestration owns cancellation, progress, checkpoints, retries, concurrency; no runtime in domain or ports; bounded worker execution allowed in the Local Disk adapter | Define the async contract and test strategy before M2 | provider-contract.md |
+| C-4 | **Approved:** NFC for logical names, collisions reported as conflicts, never merged, case policy separate | Required test set | data-model.md §1a, m2-plan.md |
+| C-5 | **Approved with conditions 1 to 10:** provider-managed `.pcs-trash/`, separate confirmed purge | PCS Trash is not a backup | local-disk-provider.md |
+| M2 | **Conditionally approved.** Scope: Local Disk provider and its required integration with domain, ports and SQLite catalog | Starts after C-3 approval. Stop after M2 and report before M3 | m2-plan.md |
+
+**Not approved:** C-3 (dependency list awaiting your review), C-2, C-6, C-7, C-8, C-9.
+
 ### 1.4 Installation constraints (approved, apply to every install action)
 
 1. Keep all approved dependencies under `D:\dev` where applicable.
@@ -97,7 +109,7 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | PD-07 | Large-file policy | [0008](../adr/0008-large-file-policy.md) | Not yet reviewed |
 | PD-08 | Manifest format details | [0009](../adr/0009-recovery-manifest.md) | Direction approved |
 | PD-09 | Key architecture details (KEK model approved in direction, implemented and tested in Phase 01) | [0010](../adr/0010-key-management-and-recovery.md) | Revised per your Step 4 instruction. Accepted on your approval |
-| PD-19 | Phase 01 conventions and the nine open items C-1..C-9 (synchronous ports, BIP-39 wordlist source, crate list, Unicode normalization, local delete behavior, Android CI, Flutter template packages, SQLite connection model, passphrase slot and encrypted manifest) | [0018](../adr/0018-phase-01-implementation-conventions.md) | **Review table delivered. None approved.** C-1, C-3, C-4 and C-5 block M2 |
+| PD-19 | Phase 01 conventions and the nine open items C-1..C-9 (synchronous ports, BIP-39 wordlist source, crate list, Unicode normalization, local delete behavior, Android CI, Flutter template packages, SQLite connection model, passphrase slot and encrypted manifest) | [0018](../adr/0018-phase-01-implementation-conventions.md) | C-1 decided (modified), C-4 approved, C-5 approved with conditions. **C-3 awaiting approval.** C-2, C-6 to C-9 open |
 | PD-20 | Phase 01 milestone plan M1 to M6 (your Step 5 instruction) and the source editing discipline | [phase-01-status.md](../03-implementation/phase-01-status.md) | M1 checkpoint reached. M2 waits for your approval |
 | PD-10 | Transfer state model details | [0011](../adr/0011-transfer-state-machine-and-background-execution.md) | Direction approved |
 | PD-11 | Compliance gate procedure | [0012](../adr/0012-telegram-compliance-gate.md) | Not yet reviewed |

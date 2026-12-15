@@ -32,6 +32,10 @@ Status: **Step 3 decisions recorded and the approved toolchain and TDLib validat
 | 24 | [05-testing/telegram-test-server-spike-plan.md](05-testing/telegram-test-server-spike-plan.md) | Prepared, **not authorized** test-server spike plan |
 | 25 | [03-implementation/phase-01-status.md](03-implementation/phase-01-status.md) | Phase 01 milestones, crate status, build directory, editing discipline (**Phase 01 not complete**) |
 | 26 | [evidence/step5/m1-checkpoint.md](evidence/step5/m1-checkpoint.md) | M1 foundation stabilization evidence |
+| 27 | [02-architecture/provider-contract.md](02-architecture/provider-contract.md) | Async storage provider contract v1 (C-1) and its test strategy |
+| 28 | [02-architecture/local-disk-provider.md](02-architecture/local-disk-provider.md) | Local Disk provider design: locators, crash safety, reserved namespace, trash (C-5), import |
+| 29 | [02-architecture/dependency-list-c3.md](02-architecture/dependency-list-c3.md) | **C-3 dependency list awaiting approval**, cargo-deny policy |
+| 30 | [03-implementation/m2-plan.md](03-implementation/m2-plan.md) | M2 sub-checkpoints, test cases, acceptance criteria, open items O-1..O-4 |
 
 ## Conventions
 
