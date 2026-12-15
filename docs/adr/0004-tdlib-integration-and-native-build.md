@@ -13,7 +13,7 @@ The spec says use TDLib through the JSON/C interface. Findings from this review:
 ## Decision
 1. **Interface**: use the JSON interface (`td_create_client_id`, `td_send`, `td_receive`, `td_execute`) from a small in-house crate `pcs-tdjson`. The library is loaded dynamically at runtime (`libloading`), so a missing or incompatible library disables the Telegram provider cleanly.
 2. **Typed layer**: hand-written serde types for the subset PCS uses (authorization, chat creation, `sendMessage`, file upload and download, history, search, delete, options). Unknown fields are ignored. Unknown update types are logged at debug level. Revisit generating types from `td_api.tl` if the used surface exceeds about 60 methods.
-3. **Version pinning**: build TDLib from a pinned commit of the `td` repository. Record the commit SHA and the artifact checksums in `/native/tdlib/VERSION` and `/native/tdlib/CHECKSUMS`. At startup, call `getOption("version")` and refuse to start the provider on a mismatch.
+3. **Version pinning (approved: tag `v1.8.71`, commit `b04fce43724cbbe58646f8a1966bb8fc9c3c2a6d`, not master)**: build TDLib from that commit. Record the commit SHA and the artifact checksums in `/native/tdlib/VERSION` and `/native/tdlib/CHECKSUMS`. At startup, call `getOption("version")` and refuse to start the provider on a mismatch.
 4. **Builds**: from source, per platform, scripted (see technology matrix §3). Android, Linux, macOS and iOS build in CI. Windows builds locally and in CI. Binaries are never committed.
 5. **TDLib as transport only**: call `setTdlibParameters` with the smallest local state that works. The `database_encryption_key` is a random key stored in the OS keystore. Downloaded files are verified, moved into the PCS cache and deleted from TDLib (`deleteFile`).
 6. **Threading**: one dedicated thread runs the blocking `td_receive` loop and forwards responses to a bounded channel. Requests are correlated through the JSON `@extra` field.
@@ -36,7 +36,8 @@ The spec says use TDLib through the JSON/C interface. Findings from this review:
 - Risks: R-05 (build drift), R-14 (API change). Mitigated by pinning and a contract test suite against recorded JSON fixtures plus test-DC runs.
 
 ## Validation
-- S-03: reproducible Windows build, Android build in CI, version check from a Rust test on both.
+- **S-03 Windows: done** ([evidence](../evidence/step4/tdlib-windows-validation.md)): build from the pinned commit, dynamic load from Rust with no third-party crates, `getOption` version and commit hash match, JSON client loop works, no network connection made. Reproducibility (second build) not yet verified.
+- S-03 remaining: Android build in CI, a repeat Windows build, Linux, macOS and iOS in CI.
 - S-04: authentication, upload, download, history, search, delete on test DCs.
 - Measure the disk-use cost of encrypted upload and evaluate `inputFileGenerated` (F-13).
 

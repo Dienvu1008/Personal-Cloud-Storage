@@ -89,6 +89,9 @@ Benchmarks run on release builds, report hardware and versions, and compare agai
 
 ## 7. Recovery tests (INV-15)
 
+**Clean-installation key recovery (approved requirement):** tests R-1 to R-11 in ADR-0010 run on a fresh data directory with **no original local database**, no manifest and no key bundle (R-1), then with a manifest (R-2). They cover BIP-39 official vectors for 256-bit entropy, our own known-answer vectors for the derivation scheme on Windows and Android, wrong or reordered words, a phrase from another installation, tampered headers, and the refusal of encrypted uploads before confirmation.
+
+
 1. Build a catalog with folders, assets with several entries (logical references), tags, collections, encrypted and unencrypted objects. Run it with the `telegram` feature **off** (INV-29): recovery must work with Telegram unavailable.
 2. Export a manifest.
 3. Delete the database and the cache. Keep a Local Disk provider tree and a fake remote.
@@ -97,6 +100,8 @@ Benchmarks run on release builds, report hardware and versions, and compare agai
 6. Repeat with: wrong key, truncated manifest, tampered manifest, newer unsupported schema version, no manifest (salvage path).
 
 ## 8. Telegram integration tests
+
+The prepared plan for the test-server spike is [telegram-test-server-spike-plan.md](telegram-test-server-spike-plan.md). It has not been run and needs your credentials and explicit authorization.
 
 - Run only on **Telegram test data centers** with reserved test numbers until gate G-2 is passed (platform matrix §5).
 - Excluded from default CI. Run by hand or by a scheduled job with credentials from a secret store.

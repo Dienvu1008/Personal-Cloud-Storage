@@ -1,6 +1,6 @@
 # Platform and Toolchain Dependency Matrix and Install Plan
 
-**Nothing in this document has been executed. No installation will happen until you approve it.**
+**Updated after Step 3.** Installed and used: vcpkg `2026.10.16` and the packages `gperf 3.3`, `openssl 3.6.5`, `zlib 1.3.2` under `D:\dev`, and the TDLib `v1.8.71` source. See [evidence/step4/install-results.md](../evidence/step4/install-results.md). I-01, I-02 and I-06 were skipped. No PATH or environment change was made.
 
 ## 0. Correction to the earlier assessment
 
@@ -26,7 +26,7 @@ My first report said Ninja, LLVM and the Android SDK were missing. That was wron
 | JDK | Android Studio JBR 21.0.10 (used by Flutter) | OK for Gradle |
 | Git | 2.54.0 (repo initialized, branch `main`, no commits) | OK |
 | winget | 1.30.320 | OK |
-| gperf, vcpkg, OpenSSL dev libs, zlib dev libs | **Not found** | Needed to build TDLib |
+| gperf, vcpkg, OpenSSL dev libs, zlib dev libs | **Installed under `D:\dev\vcpkg` in Step 3** (not on PATH) | Used to build TDLib and SQLCipher on Windows |
 | Perl | Not checked on PATH | Needed only if OpenSSL is built from source |
 | Node, Python | v24.15.0, 3.14.6 | Not required |
 

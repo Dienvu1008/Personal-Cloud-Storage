@@ -20,11 +20,13 @@ Every phase is developed and verified on **Windows 11 first**, then validated on
 
 ## 3. Phase 00: Feasibility, compliance and architecture validation
 
+**Status after Step 3 (evidence in `docs/evidence/step4/`):** S-03 Windows passed offline (TDLib v1.8.71 built, loaded, version and commit verified, no network). S-05a done. S-05b Windows partial (SQLCipher builds and behaves, not production-validated). S-01 and S-02 not started. S-04, S-06, S-07, S-08 not started. The compliance gate stays closed.
+
 | Spike | Objective | Exit criteria | Depends on |
 |---|---|---|---|
 | S-01 Baseline | Create a throwaway Flutter + Rust hello-world on Windows and Android. Record `flutter doctor`, builds, exact versions. | Both builds run. Version list recorded. | G-1 |
 | S-02 FRB boundary | Command, query and event stream. A Rust core that starts without Flutter. A core that survives engine detach on Android. | Calls round-trip. Stream delivers 10,000 events in order. The core keeps a counter alive with no UI. | S-01 |
-| S-03 TDLib build | Build `tdjson` from a pinned commit for Windows. Android through CI. Load it dynamically from Rust and call `getOption("version")`. | A Rust test loads the library and prints the version on both platforms. Build is reproducible from scripts. | G-1 |
+| S-03 TDLib build (**Windows done**, Android and others pending) | Build `tdjson` from a pinned commit for Windows. Android through CI. Load it dynamically from Rust and call `getOption("version")`. | A Rust test loads the library and prints the version on both platforms. Build is reproducible from scripts. | G-1 |
 | S-04 Telegram transport | **Preparation done, execution not approved.** On **test DCs only** (no personal account, no production sessions, no personal data; see telegram-test-credentials.md): authentication state machine, create a private channel, upload and download a 100 MB and a 1 GB file, `getChatHistory` paging, marker search, delete detection, restart mid-upload, FLOOD_WAIT behavior, runtime file-size limit discovery. | Each scenario has a recorded result. Answers to AS-02 and AS-03. Disk-use measurement for encrypted upload (F-13). | S-03, G-1, `api_id` (AQ-13) |
 | S-05a SQLite access (rusqlite vs sqlx), plain SQLite | Compare build, footprint, FTS5, performance, Android cross-compile. | **Done** (no installation). Evidence: `docs/evidence/step3/s05a-sqlite-access-results.md`. | – |
 | S-05b SQLite protection | Compare SQLCipher CE, OS-level only and field-level (report only) with the access library you choose. Build, performance, migration, backup, recovery, licensing, maintenance (criteria in ADR-0006). Benchmarks at 10K, 100K, 500K rows. | A filled-in comparison with measured numbers on Windows and Android. | Needs I-03, I-04 (OpenSSL), and your ADR-0005 decision |
@@ -37,6 +39,8 @@ Every phase is developed and verified on **Windows 11 first**, then validated on
 **Exit gate**: spec says no production Telegram adapter until policy and technical feasibility are resolved. Spikes S-04 and S-07 together answer that.
 
 ## 4. Phase 01: Core foundation
+
+**Baselines approved for Phase 01:** `rusqlite` behind repository interfaces (ADR-0005). Plain bundled SQLite, with a no-op database-key hook until SQLCipher is approved (ADR-0006). TDLib pinned to v1.8.71 (Windows build recorded). **Phase 01 has not started** and waits for your approval.
 
 Scope: Rust workspace, Flutter shell, domain entities (including the Δ fields), provider interfaces, SQLite with migration runner, error model, logging with redaction, security foundation (key types, envelope format, secret wrapper), test infrastructure, CI.
 

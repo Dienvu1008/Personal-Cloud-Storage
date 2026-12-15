@@ -1,8 +1,16 @@
 # ADR-0005: SQLite access layer: rusqlite vs sqlx (comparison, not locked)
 
-Status: Proposed. **No choice is made.** You did not approve `rusqlite` (AQ-05 conditional). This ADR records the focused comparison you asked for. The choice happens after you review it.
+Status: **Accepted as the Phase 01 baseline: `rusqlite`** (your Step 3 decision). The comparison below is kept as the rationale record. SQLCipher is a separate decision (ADR-0006) and is **not validated**.
 Locked decisions touched: LD-11 (SQLite), spec §5 ("SQLx or equivalent"), INV-13, INV-30 (proposed)
 Evidence: [S-05a results](../evidence/step3/s05a-sqlite-access-results.md), spike sources in `spikes/s05-sqlite-access/`
+
+## Decision (approved)
+1. **`rusqlite` is the Phase 01 baseline** for the SQLite access layer.
+2. The access layer is **isolated behind repository interfaces**. The repository traits live in `pcs-ports` and use only domain types. `rusqlite` and `libsqlite3-sys` appear **only** in `pcs-infra-sqlite`. No `rusqlite::Error`, `Connection`, `Row` or `Statement` types cross into `pcs-domain`, `pcs-ports` or `pcs-application`. Errors are mapped to a domain `RepositoryError` inside the crate.
+3. Enforcement: the dependency lint and `cargo-deny` ban `rusqlite` and `libsqlite3-sys` from every crate except `pcs-infra-sqlite` (ADR-0002, INV-30). Migrations are plain portable `.sql` files so the choice stays reversible.
+4. A single logical writer and a read pool, as in the requirements below. The async bridge is written once, inside `pcs-infra-sqlite`.
+5. **SQLCipher is not validated.** The `sqlcipher` feature is not enabled in the Phase 01 baseline build unless the S-05b results pass the required tests and you approve ADR-0006. Phase 01 builds with plain bundled SQLite and a database-key hook that is a no-op until then. Nothing may call SQLCipher "production-ready" before that approval.
+6. Version policy: pin `rusqlite` to an exact version in `Cargo.toml`. `rusqlite` ships frequent 0.x minors, so upgrades are deliberate, tested changes (risk R-27).
 
 ## Context
 Requirements that depend on this choice: SQLCipher is possible (ADR-0006), Tokio-based core, Windows and Android builds, forward-only migrations with backup (INV-13), keyset pagination at 100K to 500K rows, FTS5, a single logical writer, a backup path usable for manifests and migrations, and long-term maintenance.
@@ -29,7 +37,7 @@ Requirements that depend on this choice: SQLCipher is possible (ADR-0006), Tokio
 | **Testing ergonomics** | Plain synchronous tests. Easy fault injection (failpoints in the writer thread). | Async tests. Fault injection through the pool is more awkward. |
 | **Team and project fit** | Matches "single writer thread" in architecture. | Matches a Tokio-first style. |
 
-## Preliminary assessment (not a decision)
+## Assessment recorded before the decision
 
 - **Technically both work.** Neither is blocked, and both have the same SQLCipher blocker (OpenSSL), which the install plan resolves.
 - **rusqlite advantages for this project**: first-class SQLCipher features, the backup API (manifest, migrations, backups), fewer dependencies (a smaller supply chain and attack surface, relevant to a security-sensitive product), lower footprint on mobile, no extra threads per connection, and simpler fault-injection tests.
@@ -38,9 +46,9 @@ Requirements that depend on this choice: SQLCipher is possible (ADR-0006), Tokio
 - **sqlx costs**: an unofficial SQLCipher path, no backup API, a 125-crate tree, a `libsqlite3-sys` version ceiling, and an async facade over per-connection threads that this architecture does not need.
 - **What would change the assessment**: if the SQLCipher decision (ADR-0006) lands on "no SQLCipher", sqlx's gap shrinks to the backup API and dependency size. If the team strongly prefers async repositories and accepts the SQLCipher route risks, sqlx is a defensible choice.
 
-If you ask me for a recommendation, it is `rusqlite`. The choice is yours and is left open.
+The recommendation was `rusqlite`, and you approved it.
 
-## Options for the decision
+## Options that were considered
 
 | Option | Meaning |
 |---|---|
@@ -59,11 +67,13 @@ Because the access layer is isolated in `pcs-infra-sqlite`, **the choice is reve
 5. No provider call inside a transaction (rule 25).
 6. Plain, portable SQL files shared by both options.
 
-## Validation still needed (S-05b, requires the approved installs)
+## Validation still needed (S-05b)
 - SQLCipher build with the chosen option on Windows (needs OpenSSL, I-03/I-04) and Android.
 - Backup of an encrypted database with the chosen option.
 - Re-run the same benchmark with SQLCipher enabled at 10K and 100K rows, plus 500K as a stress case.
 - Run the binary on an Android device.
 
 ## Consequences
-Deferred to the decision. This ADR makes no consequence claims beyond the comparison.
+- Positive: first-class SQLCipher features and the online backup API are available. A small dependency tree.
+- Negative: we own a small async bridge and a migration runner. Frequent 0.x upgrades.
+- Mitigation: isolation behind repository interfaces, pinned versions, plain SQL.

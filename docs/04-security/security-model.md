@@ -53,32 +53,32 @@ Encryption is off by default and is configured per provider. Enabling it affects
 ## 3b. Plaintext after decryption (AQ-10)
 Decrypted content for previews and "open" exists only in memory or in registered, app-private temporary files with random names. Previews and cache entries of encrypted objects are encrypted at rest under a key derived from the master key. Temp files are removed after use, at startup, on logout and on "clear temporary files". Secure erasure on SSDs is not claimed. External-app opens and exports leave PCS control and the UI says so. Full rules: [ADR-0017](../adr/0017-local-preview-and-temporary-file-handling.md).
 
-## 4. Key hierarchy (ADR-0010)
+## 4. Key hierarchy (ADR-0010, scheme v1)
 
 ```text
-Recovery Key (RK, 256-bit random, shown once, user-held offline)
-Passphrase  (optional, user-held)
-        │  HKDF-SHA256                 │  Argon2id
-        ▼                              ▼
-   KEK_recovery                     KEK_passphrase
-        │   AES-256-GCM wrap           │   AES-256-GCM wrap
-        └─────────────┬────────────────┘
-                      ▼
-              Master Key (MK, 256-bit random, generation = key_id)
-                      │   wraps (AES-256-GCM, AAD = asset_id | version | key_id)
-                      ▼
-              Per-file DEK (256-bit random)  →  encrypts file payload
+Recovery phrase: 24 BIP-39 English words = encoding of E (256-bit CSPRNG entropy)
+   E is never used directly. The BIP-39 seed (PBKDF2) is NOT used. No BIP-39 passphrase.
+        │ HKDF-SHA256, salt "PCS-RK-SALT-v1", label + key_id (domain separation)
+        ├── "pcs/v1/mk"       ──▶ Master Key MK (generation key_id)
+        └── "pcs/v1/rk-check" ──▶ check value C (stored, non-secret)
+                 │ HKDF-SHA256, salt "PCS-SUB-SALT-v1"
+                 ├── "pcs/v1/dek-wrap"       ──▶ wraps per-file DEKs (AES-256-GCM, AAD binds asset id and version)
+                 ├── "pcs/v1/manifest"       ──▶ encrypts the recovery manifest
+                 ├── "pcs/v1/cache"          ──▶ encrypts previews and cache entries
+                 ├── "pcs/v1/key-fingerprint"──▶ envelope header fingerprint
+                 └── "pcs/v1/key-chain"      ──▶ wraps older master keys under a newer one
+Optional passphrase: Argon2id ─▶ KEK ─▶ wraps MK (slot, never uploaded by default)
+Per-file DEK: 32 random bytes, never derived
+DB key and TDLib DB key: independent random keys in the OS keystore (not derived from E or MK)
 ```
 
-- **Key bundle**: a small, versioned structure holding the wrapped MK once per slot, KDF parameters, `key_id`, and a verifier. It holds no plaintext key.
-- **Device unlock**: the MK is also stored in the OS keystore so the user does not retype the recovery key on each launch. Losing the device keystore is recoverable through a slot.
-- **Slots**: `RECOVERY_KEY` (default, mandatory) and `PASSPHRASE` (optional). Adding or changing a slot re-wraps the MK only. Files are untouched.
-- **Rotation**: MK rotation is not automatic. A new `key_id` can be created for new files. Re-encrypting old files is an explicit, resumable job that re-uploads them.
-- **Remote copy of the bundle**: only the `RECOVERY_KEY` slot may be uploaded, and only with the user's consent (INV-20).
-- **Recovery key encoding**: 256 bits with a checksum, shown as grouped Base32 or as BIP-39 words [decision pending in ADR-0010].
-- **Forced confirmation**: the user must retype selected groups of the recovery key before recovery counts as configured and before the first encrypted upload (INV-26). The state is `NOT_CONFIGURED → KEY_GENERATED → CONFIRMED`, with `NEEDS_ATTENTION` when a later change needs the user.
-- **Honest failure**: if the MK and every slot are gone, encrypted files are unrecoverable. The UI says so before the user enables encryption. Telegram cannot restore them.
-
+- **A clean installation recovers encrypted files from the 24 words alone**, because MK is derived from the phrase and the envelope header names the `key_id`. A manifest or key bundle adds catalog structure and convenience, but is not needed to read files.
+- The mnemonic is only an encoding. No key equals the words, the BIP-39 seed, or the entropy.
+- **Opt-in and confirmation:** encryption is off by default. No encrypted upload exists until the user passes the retype confirmation (`recovery_state = CONFIRMED`). Confirmation proves the user can read the phrase. It does not prove an off-device backup exists.
+- **Rotation:** a new generation has a new phrase. Older master keys are wrapped under the new one (key chain). Re-encrypting old files is an explicit job.
+- **Phrase hygiene:** shown once, no copy button by default, screenshot blocking where supported, a warning that it is not a wallet seed, never stored by PCS.
+- **Honest failure:** if the phrase is lost and no device keystore holds MK, encrypted files are unrecoverable. The UI says so before encryption is enabled.
+- Known-answer test vectors (HKDF, wrap, BIP-39) run identically on every platform (ADR-0010 tests R-1 to R-11).
 ## 5. Encryption envelope `PCS_ENVELOPE_V1`
 
 Per-file layout (to be fixed in Phase 07):

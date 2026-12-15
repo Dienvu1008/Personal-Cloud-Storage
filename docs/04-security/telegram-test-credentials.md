@@ -1,6 +1,6 @@
 # Telegram Test Credentials: Obtaining and Storing (AQ-13)
 
-**Status: documentation only. No credentials exist yet and nothing has been registered or used.** AQ-13 limits the spike: Telegram test servers and reserved test numbers only. No personal account, no production session, no real personal data. No credential may enter Git or logs.
+**Status: decisions recorded (Step 3). You will use a dedicated phone number for the PCS developer account, separate from your personal Telegram account. You personally register the API credentials and inspect `my.telegram.org` for a developer contact route. I do not log in, request OTPs, handle credentials or create sessions on your behalf. No credentials exist yet and nothing has been registered or used.** The decision in section 2 is therefore settled as option B. AQ-13 limits the spike: Telegram test servers and reserved test numbers only. No personal account, no production session, no real personal data. No credential may enter Git or logs.
 
 ## 1. What credentials a test-server spike needs
 
@@ -21,7 +21,7 @@ Registering an `api_id` requires logging in to `my.telegram.org` with a **real**
 
 I could not confirm whether test-DC numbers can log in to `my.telegram.org` [UNVERIFIED]. Assume they cannot.
 
-### Decision for you: whose number registers the `api_id`?
+### Decision: whose number registers the `api_id`? (decided: option B, a dedicated number)
 
 | Option | Pros | Cons |
 |---|---|---|

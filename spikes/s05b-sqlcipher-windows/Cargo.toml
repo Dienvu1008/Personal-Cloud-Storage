@@ -1,0 +1,16 @@
+[package]
+name = "spike-s05b"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# Throwaway spike. Windows only. Two feature sets are built from the same code.
+[dependencies]
+rusqlite = { version = "=0.44.0", default-features = false, features = ["backup"] }
+
+[features]
+plain = ["rusqlite/bundled"]
+cipher = ["rusqlite/bundled-sqlcipher"]
+
+[profile.release]
+opt-level = 3

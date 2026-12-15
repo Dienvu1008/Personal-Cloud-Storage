@@ -24,7 +24,7 @@ I read Telegram's own pages: the API Terms, "Creating your Telegram Application"
 ## 4. Conclusion
 **I did not find a verified official route for binding API policy clarification.** The documented channels are one-way notices, unban requests and unrelated reporting addresses. Ordinary support is the only plausible inbound route and should be treated as non-binding.
 
-## 5. Actions for you (I cannot do these)
+## 5. Actions for you (I cannot do these; you confirmed you will do the first one personally)
 1. After logging in to `my.telegram.org` with the account that will own the `api_id`, open "API development tools" and check whether the page lists a contact address or form for API questions. If it does, tell me the exact text and I will record it here as verified.
 2. Decide whether to ask through in-app support as a best-effort, non-binding query, with the understanding in §6.
 3. Decide whether to wait for the first official notice from Telegram after registration, which will carry its own reply instructions.

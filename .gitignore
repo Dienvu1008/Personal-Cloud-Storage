@@ -18,6 +18,8 @@ key.properties
 
 # Telegram / TDLib runtime state and sessions
 tdlib/
+# Recorded TDLib pin and build config (no binaries; *.dll etc. stay ignored)
+!native/tdlib/
 tdlib-db/
 td.binlog
 *.binlog

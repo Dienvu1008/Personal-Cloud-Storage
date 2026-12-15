@@ -1,0 +1,3 @@
+# SHA-256 of build artifacts. Binaries are NOT committed. Rebuild from VERSION plus BUILD-CONFIG.md.
+# A second independent build has NOT been done, so bit-for-bit reproducibility is unverified.
+windows-x64/tdjson.dll  998142DEC6B97DC9F6A5AD2C07A407FAD7DEFCA476ACE599FDF9F501BA7296FB  (34143744 bytes)

@@ -1,6 +1,6 @@
 # PCS Documentation Index
 
-Status: **Step 2 documents updated after your review (Step 3 revision).** No production code exists. No dependencies were installed. No Telegram authentication was performed. Throwaway spike code is in `spikes/` and is not production code.
+Status: **Step 3 decisions recorded and the approved toolchain and TDLib validation executed.** No production code exists. No dependencies were installed. No Telegram authentication was performed. Throwaway spike code is in `spikes/` and is not production code.
 
 ## Reading order
 
@@ -25,6 +25,11 @@ Status: **Step 2 documents updated after your review (Step 3 revision).** No pro
 | 17 | [04-security/telegram-test-credentials.md](04-security/telegram-test-credentials.md) | How test API credentials are obtained and stored (AQ-13) |
 | 18 | [04-security/telegram-correspondence/README.md](04-security/telegram-correspondence/README.md) | Contact-route verification and the **unsent** draft questions (AQ-12) |
 | 19 | [evidence/step3/s05a-sqlite-access-results.md](evidence/step3/s05a-sqlite-access-results.md) | Measured evidence for ADR-0005 |
+| 20 | [evidence/step4/install-results.md](evidence/step4/install-results.md) | Installation results, disk use, differences, rollback |
+| 21 | [evidence/step4/tdlib-windows-validation.md](evidence/step4/tdlib-windows-validation.md) | TDLib v1.8.71 Windows build and offline validation |
+| 22 | [evidence/step4/s05b-sqlcipher-windows-results.md](evidence/step4/s05b-sqlcipher-windows-results.md) | SQLCipher Windows spike (not a production approval) |
+| 23 | `../native/tdlib/` | Recorded TDLib pin, build configuration and checksum |
+| 24 | [05-testing/telegram-test-server-spike-plan.md](05-testing/telegram-test-server-spike-plan.md) | Prepared, **not authorized** test-server spike plan |
 
 ## Conventions
 

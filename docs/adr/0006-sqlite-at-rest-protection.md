@@ -1,6 +1,6 @@
 # ADR-0006: SQLite at-rest protection (comparison, not locked)
 
-Status: Proposed. **The choice is not locked.** You confirmed: keep this ADR Proposed and run the S-05 spike before choosing SQLCipher Community Edition or another approach. S-05a (no-install part) is done, see below. S-05b needs the approved installs.
+Status: Proposed. **The choice is not locked.** You confirmed: keep this ADR Proposed and run the S-05 spike before choosing SQLCipher Community Edition or another approach. S-05a is done. `rusqlite` is the approved Phase 01 baseline (ADR-0005). OpenSSL is now available through the approved vcpkg install (I-04). **S-05b Windows results are recorded separately** in `docs/evidence/step4/`. **SQLCipher is not validated and must not be called production-ready** until the required tests pass on Windows and Android and you approve.
 Locked decisions touched: LD-11 (SQLite), spec §15 (protect local data), INV-14, INV-20
 
 ## Context
@@ -63,6 +63,9 @@ Evidence: [S-05a results](../evidence/step3/s05a-sqlite-access-results.md).
 | Recovery | What happens on wrong key, lost keystore entry, corrupted header or partial page failure. Whether the manifest can rebuild a catalog without the database key (it must, ADR-0009). Key rotation (`PRAGMA rekey`) cost at 100K and 500K rows. Behavior if the OS keystore entry is lost while the database file is intact. |
 | Operations | Debug and support story without a `sqlite3` CLI that has the key. Crash safety with WAL and encryption. FTS5 availability and index encryption. |
 | Fallback | The fallback in this ADR (OS-level only) with its documented residual risk, so the choice is never forced. |
+
+## S-05b Windows result (done, partial)
+Evidence: [S-05b results](../evidence/step4/s05b-sqlcipher-windows-results.md). SQLCipher 4.21.0 community builds on Windows with the approved OpenSSL 3.6.5 through `rusqlite` `bundled-sqlcipher`. FTS5, backup API, `VACUUM INTO`, `sqlcipher_export`, `rekey`, and wrong-key rejection all behaved correctly. Overhead at 500K rows is about 1.5x on FTS5 and 1.6x on `integrity_check`, all far inside the spec targets. **Required tests Q-1 to Q-11 are open (Android, concurrency, crash, migration on the real schema, logging, repeatability, CI, notices). SQLCipher is not production-ready and the choice is not made.**
 
 ## Validation
 S-05 benchmark plan:

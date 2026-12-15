@@ -1,6 +1,6 @@
 # Installation Review Table: I-01 to I-06
 
-**Status: NOT APPROVED. Nothing in this table has been executed.** Please approve items individually (for example "approve I-03, I-04, I-05").
+**Status: DECIDED AND EXECUTED (Step 3).** I-01 SKIP. I-02 SKIP. I-03 APPROVED and installed. I-04 APPROVED and installed. I-05 APPROVED (tag v1.8.71) and cloned. I-06 SKIP. Results, differences from this table (four helper ports, tool downloads, binary cache location), disk usage and rollback: [evidence/step4/install-results.md](../evidence/step4/install-results.md). The tables below are the original review and are kept for the record.
 
 Facts below were checked in this session unless marked **[estimate]** (sizes I could not measure before installing) or **[UNVERIFIED]**. Constraint LD-20: existing Flutter, Rust, Android SDK/NDK, LLVM and Visual Studio installations are not modified unless a compatibility issue is demonstrated. None has been demonstrated. Only I-06 would touch an existing toolchain, and it is optional and not recommended now.
 
@@ -46,7 +46,7 @@ I built the S-05a Android spikes with these variables set **for that process onl
 
 | Option | Commit | Notes |
 |---|---|---|
-| A (recommended) | Tag `v1.8.71`, `b04fce43724cbbe58646f8a1966bb8fc9c3c2a6d` | A tagged release. The tag exists on the repository. Predictable. Documentation on `core.telegram.org` refers to 1.8.x. |
+| **A (approved, installed)** | Tag `v1.8.71`, `b04fce43724cbbe58646f8a1966bb8fc9c3c2a6d` | A tagged release. The tag exists on the repository. Predictable. Documentation on `core.telegram.org` refers to 1.8.x. |
 | B | `master`, `ba53e6aefe05047ca11c476bfad519c5d580e7d5`, 1.8.72 | Newer API. Not a tag. Moves daily, so we would pin the SHA anyway. Its recent commits mention changes such as AWS-LC support. |
 
 The `tdlib-rs` prebuilt binaries (TDLib 1.8.61) are not used for production. They have no Android or iOS builds.

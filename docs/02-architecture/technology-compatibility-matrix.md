@@ -24,7 +24,7 @@ Platform order follows LD-08: Win = Windows 11, And = Android, Lin = Linux, Mac 
 | Serialization | serde 1.0.230, serde_json | – | All | Locked by spec |
 | Errors | thiserror 2.0.21 | anyhow only at the binary edge | All | Proposed |
 | Logging | tracing 0.1.45 plus tracing-subscriber | log | All | Locked by spec ("structured tracing") |
-| SQLite access | **Undecided: rusqlite 0.44.0 (libsqlite3-sys 0.41.0) or sqlx 0.9.1 (libsqlite3-sys <0.41)** | – | All (both cross-compiled to Android arm64 in S-05a) | Comparison in ADR-0005, awaiting your decision. They cannot be combined. rusqlite has features `sqlcipher`, `bundled-sqlcipher`, `bundled-sqlcipher-vendored-openssl` [VERIFIED from crates.io feature list]. sqlx-sqlite 0.9.1 has only `bundled` and `unbundled` [VERIFIED]. |
+| SQLite access | **`rusqlite` 0.44.0 (libsqlite3-sys 0.41.0), approved Phase 01 baseline** | sqlx 0.9.1 (not chosen) | All (cross-compiled to Android arm64 in S-05a) | ADR-0005 accepted. Isolated behind repository interfaces. SQLCipher 4.21.0 community built on Windows (S-05b) but is **not validated**. rusqlite has features `sqlcipher`, `bundled-sqlcipher`, `bundled-sqlcipher-vendored-openssl` [VERIFIED from crates.io feature list]. sqlx-sqlite 0.9.1 has only `bundled` and `unbundled` [VERIFIED]. |
 | Migrations | Custom runner over numbered `.sql` files, or refinery 0.10.0 | sqlx migrate | All | Proposed. Custom runner keeps checksums and backup-before-migrate under our control. |
 | UUID | uuid 1.29.3 (feature `v7`) | ulid 3.0.0 | All | Proposed (UUIDv7) |
 | Hash | sha2 0.11.3 | blake3 1.8.9 for non-integrity uses | All | SHA-256 locked. |
@@ -50,7 +50,8 @@ Platform order follows LD-08: Win = Windows 11, And = Android, Lin = Linux, Mac 
 
 | Aspect | Finding | Source |
 |---|---|---|
-| Version on `master` | 1.8.72 | `CMakeLists.txt` [VERIFIED] |
+| Pinned version | **v1.8.71**, commit `b04fce43724cbbe58646f8a1966bb8fc9c3c2a6d` (approved). `master` is 1.8.72 and is not used. | `native/tdlib/VERSION` [VERIFIED] |
+| Windows build | Built with MSVC 19.50, vcpkg OpenSSL 3.6.5 (static), zlib 1.3.2. Loaded from Rust. `getOption` version and commit match the pin. No network used. | [tdlib-windows-validation.md](../evidence/step4/tdlib-windows-validation.md) [VERIFIED] |
 | License | Boost Software License 1.0. Compatible with commercial distribution. | TDLib README [VERIFIED] |
 | Interfaces | C++, JNI (Java), .NET, and the **JSON interface** (`Td::TdJson`, `Td::TdJsonStatic`) usable from any language that can call C | README [VERIFIED] |
 | JSON API stability | "versions with the same major version number are binary and backward compatible, but the underlying TDLib API can be different for different minor and even patch versions" | README [VERIFIED]. Pin the exact version. |
@@ -63,7 +64,7 @@ Platform build strategy (details in the [platform matrix](platform-toolchain-mat
 
 | Platform | Strategy | Status |
 |---|---|---|
-| Windows | Build `tdjson.dll` from source with MSVC, CMake and vcpkg (OpenSSL, zlib, gperf) | Spike S-03 |
+| Windows | Build `tdjson.dll` from source with MSVC, CMake and vcpkg (OpenSSL, zlib, gperf) | **Done and validated offline** (S-03 Windows). Reproducibility unverified. |
 | Android | Cross-compile with the NDK. Prefer CI on a Linux runner. Output `libtdjson.so` per ABI (arm64-v8a, x86_64, optionally armeabi-v7a). | Spike S-03 |
 | Linux | Build in CI against a pinned base image | Later |
 | macOS | Build in CI, universal or per-arch | Later |

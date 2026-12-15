@@ -1,6 +1,6 @@
 # ADR-0014: Ownership, accounts, FileEntry, collections, tags and conflicts
 
-Status: Proposed. Your decisions are recorded: AQ-03 approved, AQ-04 approved with modification (`FileEntry` instead of `folder_id` on `FileAsset`).
+Status: Proposed ADR with approved directions: AQ-03, AQ-04 (`FileEntry`), and in Step 3 **asset-level favorites, collections and tags**.
 Locked decisions touched: P-04, INV-02, INV-03, INV-05, INV-11, spec §7, §10, §16, approved AQ-03/AQ-04
 Full field lists: [data-model.md](../02-architecture/data-model.md)
 
@@ -25,8 +25,8 @@ Folders are logical and independent of physical storage. You want multiple catal
 - **Rename and move change only `FileEntry`** (INV-04, INV-05). No `StorageObject` or `TransferJob` is touched.
 - **Logical reference** (copy kind 1): creates a new `FileEntry` for the same asset. No new content, no transfer.
 - **Physical content copy** (copy kind 2): creates a new `FileAsset`, new `StorageObject`s and a new `FileEntry`, using download and upload, or a provider-side copy if the provider declares that capability. The two copy kinds are different use cases and are never inferred from each other.
-- **Favorites** are a system collection (`system_key = 'favorites'`) of assets. The UI shows a favorite asset in the Favorites view through its entries, and marks every entry of a favorite asset. See Open questions for the alternative of favoriting entries.
-- **Collections and tags** relate to `FileAsset` many-to-many, as you approved earlier. A tag or collection membership follows the content, not a location. (Alternative: attach to `FileEntry`. See Open questions.)
+- **Favorites, collections and tags are asset-level (approved).** Favorites are a system collection (`system_key = 'favorites'`) whose items reference `FileAsset`. Collections and tags reference `FileAsset` many-to-many. **Every `FileEntry` of one asset shares these properties.** Favoriting a file from any of its locations marks the asset, so all its entries show as favorites. Tagging likewise applies to the asset.
+- **Extensibility, not implemented in the MVP:** optional entry-level metadata (entry tags, entry favorites) can be added later as **additive** tables keyed by `entry_id` (for example `entry_tags`, `entry_collection_items`), with the asset-level tables unchanged. The MVP defines no such tables, no code and no UI. A future query that shows "properties of this entry" would union asset-level and entry-level sets. The manifest schema can add new record types in a minor version for them (ADR-0009 versioning rules).
 
 ### 3. Lifecycle and deletion (explicit scopes, INV-10)
 | Scope | Action | Effect on `StorageObject` |
@@ -79,7 +79,9 @@ The manifest carries `entry` records instead of `alias` records (ADR-0009). Stor
 - Listing benchmark at 100K entries with joins (Phase 04, S-05b data).
 - Manifest round trip includes entries.
 
-## Open questions (your confirmation requested)
-1. **Favorites and collections attach to assets or to entries?** I chose assets (content-level), following your earlier instruction that collections and tags are many-to-many with `FileAsset`. If you want "favorite this location", say so and `collection_items` will reference `entry_id`.
-2. Should logical references be visible in search results by default? Proposed: yes, marked as references.
-3. Should a trashed entry still appear in its asset's "locations" list? Proposed: yes, as trashed.
+## Resolved
+- Favorites, collections and tags attach to **assets** (your Step 3 decision).
+
+## Open questions
+1. Should logical references be visible in search results by default? Proposed: yes, marked as references.
+2. Should a trashed entry still appear in its asset's "locations" list? Proposed: yes, as trashed.

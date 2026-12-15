@@ -1,0 +1,7 @@
+repository=https://github.com/tdlib/td
+tag=v1.8.71
+commit=b04fce43724cbbe58646f8a1966bb8fc9c3c2a6d
+commit_date=2026-12-01T15:17:06+03:00
+cmake_project_version=1.8.71
+license=BSL-1.0 (Boost Software License 1.0)
+approved=I-05 (tag v1.8.71, not master)

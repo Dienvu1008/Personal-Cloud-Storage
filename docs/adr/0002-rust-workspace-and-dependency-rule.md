@@ -15,8 +15,9 @@ Enforcement:
 1. `tools/arch-lint` reads `cargo metadata` and a checked-in allowlist (`architecture/deps.toml`). It fails if a crate depends on anything outside its allowed set, transitively for domain, ports and application.
 2. `cargo-deny` has a `bans` entry that forbids `pcs-tdjson`, `libloading` and database crates from the dependency tree of `pcs-domain`, `pcs-ports` and `pcs-application`.
 3. A text scan fails on the strings `tdlib`, `telegram`, `tdjson` (case-insensitive) in those three crates, except inside comments that link to documentation.
-4. `#![forbid(unsafe_code)]` in `pcs-domain`, `pcs-ports`, `pcs-application`.
-5. `cfg(windows)` and similar platform cfgs are banned in those three crates by the same text scan (LD-08).
+4. **Database library isolation (ADR-0005):** `rusqlite` and `libsqlite3-sys` may appear only in `pcs-infra-sqlite`. `cargo-deny` bans them everywhere else, and the lint checks that no public item of `pcs-infra-sqlite` exposes a `rusqlite` type.
+5. `#![forbid(unsafe_code)]` in `pcs-domain`, `pcs-ports`, `pcs-application`.
+6. `cfg(windows)` and similar platform cfgs are banned in those three crates by the same text scan (LD-08).
 
 ## Alternatives considered
 - One crate with modules: too easy to violate the rule. Enforcement would rely on review.
