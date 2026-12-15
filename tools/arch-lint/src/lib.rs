@@ -47,6 +47,9 @@ pub fn allowed_internal(krate: &str) -> &'static [&'static str] {
             "pcs-infra-crypto",
         ],
         "arch-lint" => &[],
+        // Test-only composition crate (D-2): no normal dependencies at all. Its dev-dependencies are
+        // checked by R8.
+        TEST_COMPOSITION => &[],
         _ => &[],
     }
 }
@@ -91,21 +94,40 @@ pub struct Violation {
     pub detail: String,
 }
 
+/// The test-only composition crate (D-2). It has no library code and no normal dependencies.
+pub const TEST_COMPOSITION: &str = "pcs-integration-tests";
+/// The only workspace crates it may reach, and only as dev-dependencies.
+pub const TEST_COMPOSITION_DEV_DEPS: [&str; 6] = [
+    "pcs-domain",
+    "pcs-ports",
+    "pcs-application",
+    "pcs-infra-sqlite",
+    "pcs-infra-localdisk",
+    "pcs-testkit",
+];
+
 struct Graph {
     names: BTreeMap<String, String>, // package id -> name
     workspace: BTreeSet<String>,     // workspace package ids
     manifest: BTreeMap<String, String>,
     deps: BTreeMap<String, Vec<String>>, // id -> normal/build dependency ids
+    dev_deps: BTreeMap<String, Vec<String>>, // id -> dev-only dependency ids
+    unpublished: BTreeSet<String>,       // ids with `publish = false`
 }
 
 fn parse(meta: &Value) -> Result<Graph, String> {
     let mut names = BTreeMap::new();
     let mut manifest = BTreeMap::new();
+    let mut unpublished = BTreeSet::new();
     for p in meta["packages"]
         .as_array()
         .ok_or("metadata has no packages")?
     {
         let id = p["id"].as_str().ok_or("package without id")?.to_string();
+        // `publish = false` appears as an empty registry list.
+        if p["publish"].as_array().is_some_and(|a| a.is_empty()) {
+            unpublished.insert(id.clone());
+        }
         names.insert(
             id.clone(),
             p["name"]
@@ -125,30 +147,37 @@ fn parse(meta: &Value) -> Result<Graph, String> {
         .filter_map(|v| v.as_str().map(String::from))
         .collect();
     let mut deps = BTreeMap::new();
+    let mut dev_deps = BTreeMap::new();
     for n in meta["resolve"]["nodes"]
         .as_array()
         .ok_or("metadata has no resolve graph (do not use --no-deps)")?
     {
         let id = n["id"].as_str().ok_or("node without id")?.to_string();
         let mut out = vec![];
+        let mut dev_out = vec![];
         for d in n["deps"].as_array().map(Vec::as_slice).unwrap_or(&[]) {
             let non_dev = d["dep_kinds"]
                 .as_array()
                 .map(|ks| ks.iter().any(|k| k["kind"].as_str() != Some("dev")))
                 .unwrap_or(true);
-            if non_dev {
-                if let Some(pkg) = d["pkg"].as_str() {
+            if let Some(pkg) = d["pkg"].as_str() {
+                if non_dev {
                     out.push(pkg.to_string());
+                } else {
+                    dev_out.push(pkg.to_string());
                 }
             }
         }
-        deps.insert(id, out);
+        deps.insert(id.clone(), out);
+        dev_deps.insert(id, dev_out);
     }
     Ok(Graph {
         names,
         workspace,
         manifest,
         deps,
+        dev_deps,
+        unpublished,
     })
 }
 
@@ -267,6 +296,52 @@ pub fn check(meta: &Value, check_source: bool) -> Result<Vec<Violation>, String>
                 v.insert(Violation {
                     rule: "R7-runtime",
                     detail: format!("{me} reaches runtime crate {dn}: {}", path.join(" -> ")),
+                });
+            }
+        }
+    }
+    // R8: test-only composition (D-2). Dev-dependencies do not count for R1, so they get their own rule.
+    for id in &g.workspace {
+        let me = g.name(id).to_string();
+        let dev = g.dev_deps.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        let normal = g.deps.get(id).map(Vec::as_slice).unwrap_or(&[]);
+        // (a) Protected crates stay free of infrastructure even in tests.
+        if PROTECTED.contains(&me.as_str()) {
+            for d in dev {
+                let dn = g.name(d);
+                if dn.starts_with("pcs-infra-") || dn == "pcs-core-api" || dn == TEST_COMPOSITION {
+                    v.insert(Violation {
+                        rule: "R8-test-composition",
+                        detail: format!("protected crate {me} has a dev-dependency on {dn}"),
+                    });
+                }
+            }
+        }
+        // (b) Nothing depends on the test composition crate, in any way.
+        for d in normal.iter().chain(dev) {
+            if g.name(d) == TEST_COMPOSITION {
+                v.insert(Violation {
+                    rule: "R8-test-composition",
+                    detail: format!("{me} must not depend on {TEST_COMPOSITION}"),
+                });
+            }
+        }
+        // (c) The test composition crate reaches only its approved crates, only as dev-dependencies,
+        // and is never published.
+        if me == TEST_COMPOSITION {
+            for d in dev {
+                let dn = g.name(d);
+                if g.workspace.contains(d) && !TEST_COMPOSITION_DEV_DEPS.contains(&dn) {
+                    v.insert(Violation {
+                        rule: "R8-test-composition",
+                        detail: format!("{me} must not depend on {dn}"),
+                    });
+                }
+            }
+            if !g.unpublished.contains(id) {
+                v.insert(Violation {
+                    rule: "R8-test-composition",
+                    detail: format!("{me} must set publish = false"),
                 });
             }
         }

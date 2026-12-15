@@ -292,6 +292,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "pcs-integration-tests"
+version = "0.1.0"
+dependencies = [
+ "pcs-application",
+ "pcs-domain",
+ "pcs-infra-localdisk",
+ "pcs-infra-sqlite",
+ "pcs-ports",
+ "pcs-testkit",
+]
+
+[[package]]
 name = "pcs-ports"
 version = "0.1.0"
 dependencies = [

@@ -129,11 +129,28 @@ A trash item whose metadata is missing, unreadable, or inconsistent with its pay
 
 ## 7. Import from a user directory (catalog integration in M2)
 
-1. Walk the root breadth-first, **not following** symbolic links, junctions or reparse points (reported as skipped). Skip reserved names.
-2. For each regular file: stream SHA-256, create `FileAsset` (`original_name` = the on-disk name as read), a `StorageObject` (locator kind `0x02`, state `PRESENT`, `VERIFIED_HASH` because the bytes were just hashed), and a `FileEntry` whose name is NFC of the on-disk name.
-3. Directories become catalog folders, with NFC names.
-4. **Idempotent:** a file whose locator is already in the catalog for this provider is not imported again. A changed size or hash opens a `LOCAL_MODIFIED` conflict and changes nothing else.
-5. **Name collisions (C-4):** if the NFC name (or the case key) of a file equals an existing live sibling, no entry is created. The asset and storage object are recorded (so the file is tracked and never lost from view) and a `NAME_COLLISION` conflict names both physical paths. Nothing is merged, renamed or overwritten.
-6. The import produces a report: imported, already known, collisions, skipped (non-Unicode name, link, permission, reserved), errors.
+**Scan (D-1).** The separate port `pcs_ports::DirectoryScan` (not part of `StorageProvider`) is implemented by user-directory roots only.
+- The walk is depth-first, in byte order of the encoded names, with each directory before its contents. Paging uses an opaque cursor: the relative position of the last item.
+- Memory is bounded by the page size plus the directories along the current path. The whole tree is never held.
+- Each file comes with an opaque locator (kind `0x02`), its path components exactly as on disk (never normalized) and a `SourceFingerprint`: size, modification time in ns, and identity. Identity is device and inode on Unix. On Windows it is the creation time, which is extra metadata rather than true identity, because std has no stable file index there.
+- Skipped items have a structured `SkipReason`: `PermissionDenied`, `UnsupportedPath`, `Link`, `NonUnicodeName`, `UnreadableDirectory`, `NestedRoot`, `NotAFile` or `Io`. Each has a relative display path only and a short detail (an error kind, never an OS message with an absolute path).
+- Links, junctions and every Windows reparse point (`FILE_ATTRIBUTE_REPARSE_POINT`) are never followed. The top-level PCS folders are not returned.
+- A subfolder that is itself a PCS root is reported as `NestedRoot` and never entered. Names that are not valid Unicode are reported, never replaced.
 
-The import use case lives in a new, narrow module `pcs-application::import`. The rest of `pcs-application` stays M3 scope.
+**Import (`pcs-application::import`, O-2).** A narrow use case over ports only:
+1. Each file is hashed through `StorageProvider::verify(Hash)`, which streams in 1 MiB chunks, before any transaction. No provider call ever happens inside a transaction (I-10).
+2. One transaction per file (I-9) writes everything for that file:
+   - a `FileAsset` (`original_name` = the on-disk name, verbatim),
+   - a `StorageObject` (`PRESENT`, `VERIFIED_HASH`, `encryption_mode = NONE`, payload hash = plaintext hash, marker `import:<object id>`),
+   - its `source_fingerprints` row,
+   - and either a `FileEntry` (NFC name) or a `NAME_COLLISION` conflict.
+3. Directories become folders (NFC names). A folder whose logical key collides with a sibling folder claimed by another physical directory in the same run is not merged. A `NAME_COLLISION` conflict is opened and that directory's files are recorded without entries (`unplaced`).
+4. **Idempotent (D-3):** a file is known when `find_object_by_locator(provider_id, locator)` finds it. `provider_id` is the configured provider instance. The unique index (provider_id, locator) is the guard: if a concurrent import inserted the row first, our insert fails with `Duplicate`, the whole file's transaction rolls back, and the existing row is reloaded and counted as `reconciled_duplicates`. A second mapping is never created.
+5. **Name collisions (C-4, O-1):** no entry is created. The asset and storage object are recorded and a `NAME_COLLISION` conflict is opened with the reason (`NFC`, `CASE`, `IDENTICAL`). It names the imported file's relative path and the existing entry (name, asset id, original name). The application cannot decode the existing object's locator (INV-24), so the existing side is identified by entry and asset rather than by physical path. Nothing is merged, renamed or overwritten.
+6. **Rescan (D-4):**
+   - `Fast` (default) compares the recorded fingerprint. If it is equal, the file is counted as `metadata_unchanged` and only `observed_at` (catalog freshness) is updated; content is NOT re-verified. If it differs, the file is re-hashed. A matching hash records `VERIFIED_HASH`. A different hash opens one `LOCAL_MODIFIED` conflict and changes no catalog field.
+   - `Deep` re-hashes every known file. It records `VERIFIED_HASH` or `FAILED` with a new `verified_at`, and opens `LOCAL_MODIFIED` on a mismatch.
+   - **Limitation:** a same-size change that preserves the modification time (and, on Windows, the creation time) escapes a fast rescan. Only a deep verification finds it. A test demonstrates this.
+7. The report lists imported, unplaced, metadata-unchanged, content-verified, local-modified, name collisions, reconciled duplicates, skipped items and per-file issues (relative paths only). A failpoint after each file commit (`import.after_file_commit`) proves an interrupted import restarts without duplicates (I-8).
+
+Source files are never modified, moved or opened for writing (I-12, tested with read-only files).

@@ -34,6 +34,12 @@ pub const MIGRATIONS: &[Migration] = &[
         sql: include_str!("../sql/0003_trash_state_locator_unique_case_policy.sql"),
         foreign_keys_off: true,
     },
+    Migration {
+        version: 4,
+        name: "source_fingerprints",
+        sql: include_str!("../sql/0004_source_fingerprints.sql"),
+        foreign_keys_off: false,
+    },
 ];
 
 #[derive(Debug, Error)]

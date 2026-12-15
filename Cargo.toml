@@ -3,7 +3,7 @@ resolver = "2"
 members = [
   "crates/pcs-domain", "crates/pcs-ports", "crates/pcs-application",
   "crates/pcs-infra-sqlite", "crates/pcs-infra-localdisk", "crates/pcs-infra-crypto",
-  "crates/pcs-core-api", "crates/pcs-testkit", "tools/arch-lint",
+  "crates/pcs-core-api", "crates/pcs-testkit", "crates/pcs-integration-tests", "tools/arch-lint",
 ]
 
 [workspace.package]

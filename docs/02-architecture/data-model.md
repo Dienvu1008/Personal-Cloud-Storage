@@ -296,6 +296,12 @@ Migrations 0001 and 0002 are released and immutable. M2 adds migration 0003:
 
 No user data exists yet, so recomputing `name_normalized` under NFC needs no data migration. This is stated in the M2 evidence.
 
+## 3b. Migration 0004 (M2.5, D-4)
+
+Adds `source_fingerprints(storage_object_id PK -> storage_objects, size_bytes, modified_ns, identity, observed_at)`. It has one row per imported object, holding the file-system metadata seen when the file was last hashed, and when a scan last observed it. This is catalog freshness only: equal metadata does not prove equal content. Content verification stays in `storage_objects.verification` and `verified_at`. The table is separate so `storage_objects` stays provider-neutral. It holds no absolute path. Checksum pinned (`a6e8c497a20cebe1`).
+
+Carry-forward for M4: neither `owner_settings` nor `source_fingerprints` is in the snapshot or manifest yet. Fingerprints are rebuildable by a deep rescan.
+
 ## 4. Key indexes (initial)
 
 | Purpose | Index |

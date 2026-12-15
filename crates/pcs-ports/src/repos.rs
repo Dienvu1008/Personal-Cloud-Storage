@@ -5,7 +5,7 @@ use pcs_domain::conflict::Conflict;
 use pcs_domain::enums::*;
 use pcs_domain::security::{ChainEntry, KeyGeneration, RecoveryStatus};
 use pcs_domain::snapshot::Snapshot;
-use pcs_domain::storage::{Account, StorageObject, StorageProvider};
+use pcs_domain::storage::{Account, ProviderLocator, SourceState, StorageObject, StorageProvider};
 use pcs_domain::transfer::TransferJob;
 use pcs_domain::{
     AssetId, EntryId, FolderId, JobId, KeyId, Millis, OwnerId, ProviderId, StorageObjectId,
@@ -95,6 +95,16 @@ pub trait StorageRepository {
     fn objects_for_asset(&self, asset: AssetId) -> Result<Vec<StorageObject>, RepoError>;
     fn objects_in_provider(&self, provider: ProviderId) -> Result<Vec<StorageObject>, RepoError>;
     fn find_object_by_marker(&self, marker: &str) -> Result<Option<StorageObject>, RepoError>;
+    /// The catalog row for one physical location of one configured provider instance (D-3).
+    /// Backed by the unique index on (provider_id, locator): there is at most one.
+    fn find_object_by_locator(
+        &self,
+        provider: ProviderId,
+        locator: &ProviderLocator,
+    ) -> Result<Option<StorageObject>, RepoError>;
+    fn get_source_state(&self, object: StorageObjectId) -> Result<Option<SourceState>, RepoError>;
+    /// Inserts or replaces the recorded source fingerprint of an imported object.
+    fn put_source_state(&self, s: &SourceState) -> Result<(), RepoError>;
 }
 
 pub trait TransferRepository {

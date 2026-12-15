@@ -11,8 +11,10 @@ pub mod crypto;
 pub mod provider;
 pub mod repos;
 pub mod runtime;
+pub mod scan;
 
 pub use crypto::*;
 pub use provider::*;
 pub use repos::*;
 pub use runtime::*;
+pub use scan::*;

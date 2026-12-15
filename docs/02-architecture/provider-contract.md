@@ -22,6 +22,8 @@ Status: **Final draft for M2.** Implements your C-1 decision. Code follows only 
 
 ## 3. Trait
 
+Directory scanning for imports is **not** part of this trait. It is a separate port, `pcs_ports::DirectoryScan` (D-1), implemented only by providers with a browsable directory (Local Disk user-directory roots). See local-disk-provider.md section 7.
+
 ```rust
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 pub type PResult<T> = Result<T, ProviderError>;

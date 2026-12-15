@@ -168,8 +168,20 @@ fn async_runtime_reached_transitively_is_rejected_but_allowed_in_the_composition
     assert!(r7[0].detail.contains("pcs-infra-localdisk"));
 }
 
+fn dev_edge(m: &mut Value, node: usize, to: &str) {
+    let deps = m["resolve"]["nodes"][node]["deps"].as_array_mut().unwrap();
+    deps.push(
+        json!({ "name": to, "pkg": format!("{to} 0.1.0"), "dep_kinds": [{ "kind": "dev" }] }),
+    );
+}
+
+fn unpublish(m: &mut Value, pkg: usize) {
+    m["packages"][pkg]["publish"] = json!([]);
+}
+
 #[test]
-fn dev_dependencies_do_not_count_as_layering_edges() {
+fn protected_crates_may_not_dev_depend_on_infrastructure() {
+    // D-2: infrastructure stays out of pcs-application, including dev-dependencies.
     let mut m = synthetic(
         &[
             "pcs-domain",
@@ -180,8 +192,69 @@ fn dev_dependencies_do_not_count_as_layering_edges() {
         &[],
         &[],
     );
-    // application dev-depends on the sqlite crate: allowed for integration tests.
-    m["resolve"]["nodes"][2]["deps"] = json!([{ "name": "pcs-infra-sqlite", "pkg": "pcs-infra-sqlite 0.1.0", "dep_kinds": [{ "kind": "dev" }] }]);
+    dev_edge(&mut m, 2, "pcs-infra-sqlite");
+    let v = arch_lint::check(&m, false).unwrap();
+    assert_eq!(rules(&v), vec!["R8-test-composition"], "{v:#?}");
+}
+
+#[test]
+fn the_test_composition_crate_may_dev_depend_on_application_and_infrastructure() {
+    let ws = [
+        "pcs-domain",
+        "pcs-ports",
+        "pcs-application",
+        "pcs-infra-sqlite",
+        "pcs-infra-localdisk",
+        "pcs-testkit",
+        "pcs-integration-tests",
+    ];
+    let mut m = synthetic(&ws, &[], &[]);
+    for t in &ws[..6] {
+        dev_edge(&mut m, 6, t);
+    }
+    unpublish(&mut m, 6);
     let v = arch_lint::check(&m, false).unwrap();
     assert!(v.is_empty(), "{v:#?}");
+
+    // Not unpublished, a normal edge, an unapproved dev edge, and a crate depending on it: all rejected.
+    let mut m = synthetic(
+        &[
+            "pcs-domain",
+            "pcs-ports",
+            "pcs-core-api",
+            "pcs-integration-tests",
+        ],
+        &[],
+        &[
+            ("pcs-integration-tests", "pcs-domain"),
+            ("pcs-core-api", "pcs-integration-tests"),
+        ],
+    );
+    dev_edge(&mut m, 3, "pcs-core-api");
+    let v = arch_lint::check(&m, false).unwrap();
+    let details: Vec<String> = v.iter().map(|x| x.detail.clone()).collect();
+    assert!(
+        details
+            .iter()
+            .any(|d| d.contains("must set publish = false")),
+        "{v:#?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|d| d == "pcs-integration-tests must not depend on pcs-domain"),
+        "{v:#?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|d| d == "pcs-integration-tests must not depend on pcs-core-api"),
+        "{v:#?}"
+    );
+    assert!(
+        details
+            .iter()
+            .any(|d| d == "pcs-core-api must not depend on pcs-integration-tests"),
+        "{v:#?}"
+    );
 }

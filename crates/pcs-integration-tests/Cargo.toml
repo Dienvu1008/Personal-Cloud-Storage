@@ -1,0 +1,21 @@
+[package]
+name = "pcs-integration-tests"
+description = "Test-only composition layer (D-2): real SQLite and real Local Disk roots. No library code."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+# Never published. arch-lint R8 checks this and the dependency list below.
+publish = false
+
+[lints]
+workspace = true
+
+# Dev-dependencies only: nothing here is part of any production build. arch-lint R8 allows exactly
+# these workspace crates and forbids any crate from depending on this one.
+[dev-dependencies]
+pcs-domain = { workspace = true }
+pcs-ports = { workspace = true }
+pcs-application = { workspace = true }
+pcs-infra-sqlite = { workspace = true }
+pcs-infra-localdisk = { workspace = true }
+pcs-testkit = { workspace = true }

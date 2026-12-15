@@ -47,6 +47,26 @@ impl std::fmt::Debug for ProviderLocator {
     }
 }
 
+/// File-system metadata of an imported source file, as reported by a directory scan (D-4).
+/// Equal fingerprints do NOT prove equal content. They only let a fast rescan skip re-hashing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceFingerprint {
+    pub size: u64,
+    /// Modification time in nanoseconds since the Unix epoch, when available.
+    pub modified_ns: Option<i64>,
+    /// Platform identity or extra metadata (Unix: device and inode; Windows: creation time).
+    pub identity: Option<Vec<u8>>,
+}
+
+/// The fingerprint recorded for one imported storage object, and when a scan last observed it.
+/// Catalog freshness only. Content integrity is `StorageObject::verification`.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SourceState {
+    pub storage_object_id: StorageObjectId,
+    pub fingerprint: SourceFingerprint,
+    pub observed_at: Millis,
+}
+
 /// Encryption metadata kept with the storage object (ADR-0010 section 4).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EncryptionMeta {

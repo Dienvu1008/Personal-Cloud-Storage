@@ -7,13 +7,14 @@ use pcs_ports::{with_read, with_write, RepoError, Store};
 use rusqlite::Connection;
 use tempfile::tempdir;
 
-const LATEST: u32 = 3;
+const LATEST: u32 = 4;
 
 /// Released migrations are immutable. If one of these changes, add a new migration instead.
-const PINNED: [(u32, &str); 3] = [
+const PINNED: [(u32, &str); 4] = [
     (1, "3ef2302f986c7984"),
     (2, "8fa3a4ef76ff44b5"),
     (3, "e3e3c094e0d90e57"),
+    (4, "a6e8c497a20cebe1"),
 ];
 
 #[test]
@@ -99,7 +100,7 @@ fn golden_v1_database_migrates_to_latest_and_preserves_data() {
     seed_v1(&db);
     let (store, report) = SqliteStore::open(&db, 100).unwrap();
     assert_eq!((report.from_version, report.to_version), (1, LATEST));
-    assert_eq!(report.applied, vec![2, 3]);
+    assert_eq!(report.applied, vec![2, 3, 4]);
     let bak = report
         .backup_path
         .expect("a backup is taken before migrating existing data");
@@ -129,7 +130,10 @@ fn golden_v2_database_migrates_to_v3_preserving_rows_and_foreign_keys() {
             .collect()
     };
     let (store, report) = SqliteStore::open(&db, 200).unwrap();
-    assert_eq!((report.from_version, report.applied.clone()), (2, vec![3]));
+    assert_eq!(
+        (report.from_version, report.applied.clone()),
+        (2, vec![3, 4])
+    );
     migrate::verify_database(&report.backup_path.unwrap()).unwrap();
     assert!(
         store.integrity_report().unwrap().is_empty(),
@@ -235,7 +239,7 @@ fn store_round_trips_trash_ref_and_case_policy_after_migration() {
 fn fresh_database_gets_every_migration_and_no_backup() {
     let dir = tempdir().unwrap();
     let (store, report) = SqliteStore::open(&dir.path().join("c.db"), 1).unwrap();
-    assert_eq!(report.applied, vec![1, 2, 3]);
+    assert_eq!(report.applied, vec![1, 2, 3, 4]);
     assert!(report.backup_path.is_none());
     assert_eq!(store.schema_version().unwrap(), LATEST);
     drop(store);
@@ -249,7 +253,7 @@ fn failing_migration_rolls_back_and_leaves_a_valid_backup() {
     let db = dir.path().join("catalog.db");
     seed_v1(&db);
     let bad = Migration {
-        version: 4,
+        version: LATEST + 1,
         name: "broken",
         sql: "CREATE TABLE half_done(x INTEGER); INSERT INTO table_that_does_not_exist VALUES (1);",
         foreign_keys_off: false,
@@ -260,7 +264,7 @@ fn failing_migration_rolls_back_and_leaves_a_valid_backup() {
         .unwrap_err()
         .to_string();
     assert!(
-        err.contains("migration 4") && err.contains("rolled back"),
+        err.contains(&format!("migration {}", LATEST + 1)) && err.contains("rolled back"),
         "{err}"
     );
     let c = Connection::open(&db).unwrap();
@@ -306,7 +310,7 @@ fn table_rebuild_that_breaks_foreign_keys_is_rolled_back_and_foreign_keys_are_re
     migrate::migrate(&mut c, None, MIGRATIONS, 1).unwrap();
     // A rebuild that drops a parent table referenced by conflicts and storage_objects.
     let bad = Migration {
-        version: 4,
+        version: LATEST + 1,
         name: "bad_rebuild",
         sql: "DROP TABLE file_assets; CREATE TABLE file_assets(asset_id BLOB PRIMARY KEY);",
         foreign_keys_off: true,
@@ -317,7 +321,7 @@ fn table_rebuild_that_breaks_foreign_keys_is_rolled_back_and_foreign_keys_are_re
         .unwrap_err()
         .to_string();
     assert!(
-        e.contains("foreign_key_check") && e.contains("migration 4"),
+        e.contains("foreign_key_check") && e.contains(&format!("migration {}", LATEST + 1)),
         "{e}"
     );
     assert_eq!(

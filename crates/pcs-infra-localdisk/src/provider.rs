@@ -425,7 +425,11 @@ pub(crate) fn read_sidecar(path: &Path) -> Option<Sidecar> {
     })
 }
 
-fn metadata_of(sh: &Shared, loc: &ProviderLocator, path: &Path) -> PResult<ProviderObjectMetadata> {
+pub(crate) fn metadata_of(
+    sh: &Shared,
+    loc: &ProviderLocator,
+    path: &Path,
+) -> PResult<ProviderObjectMetadata> {
     let size = fs::metadata(path).map_err(io_err)?.len();
     let mut head = [0u8; 4];
     let is_envelope = File::open(path)
@@ -704,7 +708,7 @@ fn verify_blocking(
     })
 }
 
-fn list_blocking(sh: &Shared, req: ListRequest) -> PResult<ProviderPage> {
+fn list_blocking(sh: &Shared, req: ListRequest, ctx: &OpContext) -> PResult<ProviderPage> {
     match sh.kind {
         RootKind::Managed => {
             let after = match &req.cursor {
@@ -732,7 +736,7 @@ fn list_blocking(sh: &Shared, req: ListRequest) -> PResult<ProviderPage> {
             };
             Ok(ProviderPage { items, next })
         }
-        RootKind::UserDirectory => crate::scan::list_user_files(sh, req),
+        RootKind::UserDirectory => crate::scan::list_user_files(sh, req, ctx),
     }
 }
 
@@ -754,6 +758,15 @@ fn find_by_marker_blocking(sh: &Shared, marker: &str) -> PResult<Vec<ProviderObj
         }
     }
     Ok(out)
+}
+
+impl DirectoryScan for LocalDiskProvider {
+    /// User-directory roots only. A managed root returns `Unsupported`.
+    fn scan(&self, req: ScanRequest, ctx: OpContext) -> BoxFuture<'_, PResult<ScanPage>> {
+        self.run(&ctx.clone(), move |sh| {
+            crate::scan::scan_page(sh, req, &ctx)
+        })
+    }
 }
 
 impl StorageProvider for LocalDiskProvider {
@@ -801,7 +814,7 @@ impl StorageProvider for LocalDiskProvider {
     ) -> BoxFuture<'_, PResult<ProviderPage>> {
         self.run(&ctx.clone(), move |sh| {
             ctx.check_cancel()?;
-            list_blocking(sh, req)
+            list_blocking(sh, req, &ctx)
         })
     }
     fn object_metadata(

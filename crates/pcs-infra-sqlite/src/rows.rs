@@ -5,7 +5,8 @@ use pcs_domain::enums::*;
 use pcs_domain::security::{ChainEntry, KeyGeneration, RecoveryStatus};
 use pcs_domain::snapshot::Snapshot;
 use pcs_domain::storage::{
-    Account, EncryptionMeta, ProviderLocator, StorageObject, StorageProvider,
+    Account, EncryptionMeta, ProviderLocator, SourceFingerprint, SourceState, StorageObject,
+    StorageProvider,
 };
 use pcs_domain::transfer::{Lease, TransferJob};
 use pcs_domain::*;
@@ -511,6 +512,48 @@ impl StorageRepository for SqliteRepos<'_> {
             params![marker],
             object_from,
         )
+    }
+    fn find_object_by_locator(
+        &self,
+        provider: ProviderId,
+        locator: &ProviderLocator,
+    ) -> Result<Option<StorageObject>, RepoError> {
+        // Same predicate as the partial unique index ux_obj_provider_locator.
+        self.one(
+            &format!("SELECT {OBJECT_COLS} FROM storage_objects WHERE provider_id=?1 AND locator=?2 AND locator IS NOT NULL"),
+            params![b(provider.as_bytes()), locator.0.clone()],
+            object_from,
+        )
+    }
+    fn get_source_state(&self, object: StorageObjectId) -> Result<Option<SourceState>, RepoError> {
+        self.one(
+            "SELECT storage_object_id, size_bytes, modified_ns, identity, observed_at FROM source_fingerprints WHERE storage_object_id=?1",
+            params![b(object.as_bytes())],
+            |r| {
+                Ok(SourceState {
+                    storage_object_id: StorageObjectId::from_bytes(id16(r, 0)?),
+                    fingerprint: SourceFingerprint {
+                        size: uint(r, 1)?,
+                        modified_ns: r.get(2)?,
+                        identity: r.get(3)?,
+                    },
+                    observed_at: r.get(4)?,
+                })
+            },
+        )
+    }
+    fn put_source_state(&self, s: &SourceState) -> Result<(), RepoError> {
+        self.exec(
+            "INSERT INTO source_fingerprints(storage_object_id, size_bytes, modified_ns, identity, observed_at) VALUES (?1,?2,?3,?4,?5) ON CONFLICT(storage_object_id) DO UPDATE SET size_bytes=excluded.size_bytes, modified_ns=excluded.modified_ns, identity=excluded.identity, observed_at=excluded.observed_at",
+            params![
+                b(s.storage_object_id.as_bytes()),
+                i64_of(s.fingerprint.size)?,
+                s.fingerprint.modified_ns,
+                s.fingerprint.identity,
+                s.observed_at
+            ],
+        )?;
+        Ok(())
     }
 }
 
