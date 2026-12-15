@@ -1,0 +1,19 @@
+[package]
+name = "pcs-core-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# Stub (M5). The composition root is the only crate allowed to depend on every layer.
+# Only the intended layering edges are declared. External crates are added with the code that uses them.
+[dependencies]
+pcs-domain = { workspace = true }
+pcs-ports = { workspace = true }
+pcs-application = { workspace = true }
+pcs-infra-sqlite = { workspace = true }
+pcs-infra-localdisk = { workspace = true }
+pcs-infra-crypto = { workspace = true }

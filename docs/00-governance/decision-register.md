@@ -1,6 +1,6 @@
 # Decision Register
 
-Three categories, kept apart: **Approved** (locked), **Proposed** (needs your approval), **Deferred** (intentionally not decided or not built). Nothing moves between categories without your explicit approval. This revision records your Step 3 decisions (install review, ADR-0005, ADR-0014, ADR-0010, Telegram credentials).
+Three categories, kept apart: **Approved** (locked), **Proposed** (needs your approval), **Deferred** (intentionally not decided or not built). Nothing moves between categories without your explicit approval. This revision records your Step 4 decisions (key architecture KEK model, Android CI-first, Phase 01 approval, deferrals).
 
 ## 1. Approved decisions (locked)
 
@@ -53,6 +53,16 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | ADR-0014 | **Asset-level relationships by default.** Favorites, collections and tags reference `FileAsset`. All `FileEntry` records of one asset share them. | Design stays extensible for optional entry-level metadata later. Entry-level tags and favorites are **not** implemented in the MVP. | ADR-0014 |
 | ADR-0010 | **Recovery key format: BIP-39, 24 English words, from 256 bits of CSPRNG entropy.** | The mnemonic is never used directly as a file key. A documented, versioned derivation and wrapping scheme with domain separation is required. The user must explicitly confirm storage before encrypted uploads. Recovery is tested on a clean installation without the original local database. | ADR-0010 |
 
+### 1.3a Approved in your Step 4 review
+
+| ID | Decision | Condition or modification | Documented in |
+|---|---|---|---|
+| **P01** | **Phase 01 is approved.** Scope: Rust workspace and boundaries, Flutter shell, domain and repository interfaces, `rusqlite` in `pcs-infra-sqlite`, migrations, Local Disk provider, `FileAsset`/`FileEntry`/`StorageObject`/virtual filesystem, transfer engine foundation with Local Disk, errors, structured logging, diagnostics, security abstractions and crypto foundations, recovery manifest foundation, unit/integration/migration/recovery tests. | Do not silently expand scope. Report any architecture conflict, security issue, destructive operation or dependency needing approval. Maintain all invariants. | ADR-0018 |
+| P01-D | **Explicitly deferred:** production Telegram adapter, Telegram login or real account, multi-device sync, virtual drive or OS Explorer integration, multipart uploads, AI, microservices or distributed infrastructure. | – | section 3 |
+| K-1 | **ADR-0010 revised to a KEK model.** BIP-39 24 words from 256-bit entropy stays. The recovery key is a **KEK** derived with HKDF-SHA256 (versioned context, salt, domain separation). Each file gets an **independent random DEK** wrapped by the KEK with authenticated encryption and **enforced nonce uniqueness**. Wrapped-key and encryption metadata are stored with the recovery metadata. Key identifiers stay discoverable. Rotation does not re-encrypt content where the design permits. The mnemonic, seed and raw entropy are never used as file keys. | Clarify four recovery capabilities. Clean-install tests show exactly what is possible with and without a manifest. Tests for generation, wrapping, unwrapping, rotation, wrong mnemonic, corrupted metadata, clean-install recovery. **Encryption is not enabled by default for any file in Phase 01.** | ADR-0010 |
+| A-1 | **Android: CI-first.** Do not install additional Android dependencies on the Windows machine yet. Prepare CI builds for TDLib Android ARM64, OpenSSL for Android, Rust Android target integration, with artifact and dependency checksums. Pin NDK, Rust target, TDLib commit, OpenSSL version and build configuration. | Distinguish a successful CI build from real-device validation. **Do not claim Android support validated until integration tests pass.** | native/android/, ADR-0015 |
+| T-1 | Telegram compliance gate **stays CLOSED**. No production adapter, no personal account, no login, no real data. The test-server spike remains a separate explicit authorization. | – | LD-07, LD-21 |
+
 ### 1.4 Installation constraints (approved, apply to every install action)
 
 1. Keep all approved dependencies under `D:\dev` where applicable.
@@ -86,7 +96,9 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | PD-06 | SQLite at-rest protection (SQLCipher vs OS-level) | [0006](../adr/0006-sqlite-at-rest-protection.md) | **Not validated.** S-05b Windows results recorded separately. Android not tested |
 | PD-07 | Large-file policy | [0008](../adr/0008-large-file-policy.md) | Not yet reviewed |
 | PD-08 | Manifest format details | [0009](../adr/0009-recovery-manifest.md) | Direction approved |
-| PD-09 | **Key derivation and wrapping scheme v1** (domain-separated labels, MK derived from recovery entropy) | [0010](../adr/0010-key-management-and-recovery.md) | **New. Needs your review** |
+| PD-09 | Key architecture details (KEK model approved in direction, implemented and tested in Phase 01) | [0010](../adr/0010-key-management-and-recovery.md) | Revised per your Step 4 instruction. Accepted on your approval |
+| PD-19 | Phase 01 conventions and the nine open items C-1..C-9 (synchronous ports, BIP-39 wordlist source, crate list, Unicode normalization, local delete behavior, Android CI, Flutter template packages, SQLite connection model, passphrase slot and encrypted manifest) | [0018](../adr/0018-phase-01-implementation-conventions.md) | **Review table delivered. None approved.** C-1, C-3, C-4 and C-5 block M2 |
+| PD-20 | Phase 01 milestone plan M1 to M6 (your Step 5 instruction) and the source editing discipline | [phase-01-status.md](../03-implementation/phase-01-status.md) | M1 checkpoint reached. M2 waits for your approval |
 | PD-10 | Transfer state model details | [0011](../adr/0011-transfer-state-machine-and-background-execution.md) | Direction approved |
 | PD-11 | Compliance gate procedure | [0012](../adr/0012-telegram-compliance-gate.md) | Not yet reviewed |
 | PD-12 | Telegram storage layout details | [0013](../adr/0013-telegram-storage-layout-and-remote-mapping.md) | Direction approved |
@@ -116,7 +128,7 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 
 Resolved since the last revision: DF-01 (installs, now decided item by item), DF-05 (`rusqlite` chosen), DF-07 (asset-level), DF-08 (BIP-39 24 words).
 
-## 4. Open requests to you
+## 4. Open requests to you (see the Phase 01 report for the current list)
 
 1. Review the **key derivation and wrapping scheme v1** in ADR-0010, especially the choice to derive the master key from the recovery entropy so that the 24 words alone recover encrypted files on a clean installation.
 2. Review the Windows TDLib build and the S-05b Windows SQLCipher results (reported with this step).

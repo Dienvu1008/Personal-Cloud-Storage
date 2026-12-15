@@ -1,0 +1,145 @@
+//! The lint passes on the real workspace and fails on deliberate violations (ADR-0002 validation).
+use serde_json::{json, Value};
+
+fn real_metadata() -> Value {
+    let cargo = std::env::var("CARGO").unwrap_or_else(|_| "cargo".into());
+    let out = std::process::Command::new(cargo)
+        .args(["metadata", "--format-version", "1"])
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .output()
+        .expect("cargo metadata runs");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    serde_json::from_slice(&out.stdout).expect("valid metadata json")
+}
+
+#[test]
+fn real_workspace_has_no_violations() {
+    let v = arch_lint::check(&real_metadata(), true).expect("lint runs");
+    assert!(v.is_empty(), "violations: {v:#?}");
+}
+
+/// Builds a tiny metadata document. `ws` are workspace crates, `edges` are (from, to) normal dependencies.
+fn synthetic(ws: &[&str], external: &[&str], edges: &[(&str, &str)]) -> Value {
+    let id = |n: &str| format!("{n} 0.1.0");
+    let pkgs: Vec<Value> = ws
+        .iter()
+        .chain(external)
+        .map(|n| json!({ "id": id(n), "name": n, "manifest_path": format!("/x/{n}/Cargo.toml") }))
+        .collect();
+    let nodes: Vec<Value> = ws
+        .iter()
+        .chain(external)
+        .map(|n| {
+            let deps: Vec<Value> = edges
+                .iter()
+                .filter(|(f, _)| f == n)
+                .map(|(_, t)| json!({ "name": t, "pkg": id(t), "dep_kinds": [{ "kind": null }] }))
+                .collect();
+            json!({ "id": id(n), "deps": deps })
+        })
+        .collect();
+    json!({ "packages": pkgs, "workspace_members": ws.iter().map(|n| id(n)).collect::<Vec<_>>(), "resolve": { "nodes": nodes } })
+}
+
+fn rules(v: &[arch_lint::Violation]) -> Vec<&'static str> {
+    v.iter().map(|x| x.rule).collect()
+}
+
+#[test]
+fn domain_depending_on_rusqlite_is_rejected() {
+    let m = synthetic(
+        &["pcs-domain"],
+        &["rusqlite", "libsqlite3-sys"],
+        &[("pcs-domain", "rusqlite"), ("rusqlite", "libsqlite3-sys")],
+    );
+    let v = arch_lint::check(&m, false).unwrap();
+    assert!(rules(&v).contains(&"R1-external"), "{v:#?}");
+    assert!(rules(&v).contains(&"R2-database"), "{v:#?}");
+}
+
+#[test]
+fn application_reaching_infrastructure_transitively_is_rejected() {
+    let m = synthetic(
+        &[
+            "pcs-domain",
+            "pcs-ports",
+            "pcs-application",
+            "pcs-infra-sqlite",
+        ],
+        &[],
+        &[
+            ("pcs-application", "pcs-ports"),
+            ("pcs-ports", "pcs-infra-sqlite"),
+        ],
+    );
+    let v = arch_lint::check(&m, false).unwrap();
+    assert!(rules(&v).contains(&"R3-protected"), "{v:#?}");
+    assert!(
+        rules(&v).contains(&"R1-layering"),
+        "ports -> infra is a layering error: {v:#?}"
+    );
+}
+
+#[test]
+fn rusqlite_outside_the_sqlite_crate_is_rejected() {
+    let m = synthetic(
+        &["pcs-domain", "pcs-ports", "pcs-infra-localdisk"],
+        &["rusqlite"],
+        &[("pcs-infra-localdisk", "rusqlite")],
+    );
+    let v = arch_lint::check(&m, false).unwrap();
+    assert!(rules(&v).contains(&"R2-database"), "{v:#?}");
+}
+
+#[test]
+fn rusqlite_through_the_sqlite_crate_is_allowed() {
+    let m = synthetic(
+        &[
+            "pcs-domain",
+            "pcs-ports",
+            "pcs-infra-sqlite",
+            "pcs-core-api",
+        ],
+        &["rusqlite"],
+        &[
+            ("pcs-infra-sqlite", "rusqlite"),
+            ("pcs-infra-sqlite", "pcs-ports"),
+            ("pcs-core-api", "pcs-infra-sqlite"),
+        ],
+    );
+    let v = arch_lint::check(&m, false).unwrap();
+    assert!(v.is_empty(), "{v:#?}");
+}
+
+#[test]
+fn any_telegram_or_tdlib_crate_is_rejected_while_the_gate_is_closed() {
+    let m = synthetic(
+        &["pcs-core-api"],
+        &["tdlib-rs"],
+        &[("pcs-core-api", "tdlib-rs")],
+    );
+    let v = arch_lint::check(&m, false).unwrap();
+    assert!(rules(&v).contains(&"R4-telegram-gate"), "{v:#?}");
+}
+
+#[test]
+fn dev_dependencies_do_not_count_as_layering_edges() {
+    let mut m = synthetic(
+        &[
+            "pcs-domain",
+            "pcs-ports",
+            "pcs-application",
+            "pcs-infra-sqlite",
+        ],
+        &[],
+        &[],
+    );
+    // application dev-depends on the sqlite crate: allowed for integration tests.
+    m["resolve"]["nodes"][2]["deps"] = json!([{ "name": "pcs-infra-sqlite", "pkg": "pcs-infra-sqlite 0.1.0", "dep_kinds": [{ "kind": "dev" }] }]);
+    let v = arch_lint::check(&m, false).unwrap();
+    assert!(v.is_empty(), "{v:#?}");
+}

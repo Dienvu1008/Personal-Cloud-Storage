@@ -30,6 +30,8 @@ Status: **Step 3 decisions recorded and the approved toolchain and TDLib validat
 | 22 | [evidence/step4/s05b-sqlcipher-windows-results.md](evidence/step4/s05b-sqlcipher-windows-results.md) | SQLCipher Windows spike (not a production approval) |
 | 23 | `../native/tdlib/` | Recorded TDLib pin, build configuration and checksum |
 | 24 | [05-testing/telegram-test-server-spike-plan.md](05-testing/telegram-test-server-spike-plan.md) | Prepared, **not authorized** test-server spike plan |
+| 25 | [03-implementation/phase-01-status.md](03-implementation/phase-01-status.md) | Phase 01 milestones, crate status, build directory, editing discipline (**Phase 01 not complete**) |
+| 26 | [evidence/step5/m1-checkpoint.md](evidence/step5/m1-checkpoint.md) | M1 foundation stabilization evidence |
 
 ## Conventions
 

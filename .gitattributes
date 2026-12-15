@@ -1,0 +1,13 @@
+# Line endings are a repository property, independent of each developer's core.autocrlf.
+# Text is stored and checked out with LF on every platform (Linux CI, Android builds, rustfmt).
+* text=auto eol=lf
+
+# Windows command scripts must keep CRLF to run correctly under cmd.exe.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+# Binary content, never converted.
+*.db binary
+*.png binary
+*.jpg binary
+*.ico binary

@@ -40,6 +40,8 @@ Every phase is developed and verified on **Windows 11 first**, then validated on
 
 ## 4. Phase 01: Core foundation
 
+**Progress is tracked by milestone (M1 to M6) in [phase-01-status.md](phase-01-status.md).**
+
 **Baselines approved for Phase 01:** `rusqlite` behind repository interfaces (ADR-0005). Plain bundled SQLite, with a no-op database-key hook until SQLCipher is approved (ADR-0006). TDLib pinned to v1.8.71 (Windows build recorded). **Phase 01 has not started** and waits for your approval.
 
 Scope: Rust workspace, Flutter shell, domain entities (including the Δ fields), provider interfaces, SQLite with migration runner, error model, logging with redaction, security foundation (key types, envelope format, secret wrapper), test infrastructure, CI.

@@ -1,0 +1,18 @@
+//! Ports: the traits the application needs and the infrastructure implements.
+//! Only domain types appear here. No database, filesystem-library or provider-specific types (INV-01, INV-24).
+//! Phase 01 ports are synchronous (ADR-0018 C-1).
+#![forbid(unsafe_code)]
+#![cfg_attr(
+    not(test),
+    deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
+)]
+
+pub mod crypto;
+pub mod provider;
+pub mod repos;
+pub mod runtime;
+
+pub use crypto::*;
+pub use provider::*;
+pub use repos::*;
+pub use runtime::*;

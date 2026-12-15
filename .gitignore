@@ -10,6 +10,7 @@ secrets/
 *.pfx
 *.jks
 *.keystore
+*.dpapi
 *api_hash*
 *api_id*
 telegram-credentials*
@@ -26,7 +27,8 @@ td.binlog
 **/td_db/
 **/tdlib_files/
 
-# Application runtime data
+# Application runtime data. Anchored to the repository root so that source directories
+# with the same names (for example a Rust module `src/cache/`) are NOT ignored.
 *.db
 *.db-wal
 *.db-shm
@@ -34,8 +36,26 @@ td.binlog
 *.sqlite3
 *.pcsm
 *.pcsk
-data/
-cache/
+/data/
+/cache/
+
+# Database backups and recovery leftovers (migration backup-before-migrate, restore)
+*.bak
+*.damaged
+*.damaged-*
+*.pre-migrate-*
+
+# Temporary and partial files
+*.tmp
+*.temp
+*.part
+*.partial
+*.swp
+*~
+
+# Logs (may contain sensitive data despite redaction)
+*.log
+logs/
 
 # Native build outputs and large binaries (built from pinned sources)
 native/**/build/
@@ -46,9 +66,13 @@ native/**/out/
 *.a
 *.lib
 *.exe
+*.pdb
+*.obj
 
-# Rust
-target/
+# Rust. The default target directory. An optional local directory set through
+# CARGO_TARGET_DIR (see docs/03-implementation/phase-01-status.md) lives outside the repository.
+/target/
+**/*.rs.bk
 
 # Flutter / Dart
 .dart_tool/
@@ -67,3 +91,5 @@ Thumbs.db
 # Benchmark and test artifacts
 bench-output/
 *.profraw
+*.profdata
+lcov.info
