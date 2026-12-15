@@ -73,7 +73,26 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | C-5 | **Approved with conditions 1 to 10:** provider-managed `.pcs-trash/`, separate confirmed purge | PCS Trash is not a backup | local-disk-provider.md |
 | M2 | **Conditionally approved.** Scope: Local Disk provider and its required integration with domain, ports and SQLite catalog | Starts after C-3 approval. Stop after M2 and report before M3 | m2-plan.md |
 
-**Not approved:** C-3 (dependency list awaiting your review), C-2, C-6, C-7, C-8, C-9.
+**Not approved at that point:** C-3, C-2, C-6, C-7, C-8, C-9.
+
+### 1.3c Approved in your M2 design review
+
+| ID | Decision | Conditions | Documented in |
+|---|---|---|---|
+| C-3 | `sha2 =0.11.3` and `unicode-normalization =0.1.26`, both `default-features = false`, declared centrally and pinned in `Cargo.lock` | Verify the resolved graph and Windows and Android arm64 builds. License policy must handle `(MIT OR Apache-2.0) AND Unicode-3.0` | dependency-list-c3.md §0 |
+| C-3 | Remove `uuid` feature `v7` | Only if the domain does not generate ids (verified). Keep id generation outside the domain. Check `cargo tree -e features`. Do not remove a feature another package needs | dependency-list-c3.md §0 |
+| C-3 | Remove the unused declarations `tracing`, `tracing-subscriber`, `hkdf`, `aes-gcm`, direct `getrandom` | Re-add only when their milestones are approved | dependency-list-c3.md §0 |
+| C-3 | U-1 (`serde_json` in Local Disk) and U-2 (`tempfile` in three more crates' tests) | **NOT APPROVED.** Not applied. M2 works without them | dependency-list-c3.md §0a |
+| DENY | `deny.toml`: allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0. Reject the rest. No automatic copyleft, no wildcards, exceptions only with documented approval, `private.ignore` only for `publish = false` crates. Bans and source checks proportionate. Duplicate versions reported, not silenced | The policy does not select a PCS product license | `deny.toml` |
+| SEC | RustSec advisory database from `https://github.com/RustSec/advisory-db` only, under `D:\dev\security-data\`, process-scoped configuration, never committed, no ignored advisory without review | Record fetch date and commit | evidence step6 |
+| O-1 | Case-insensitive default. Deterministic, locale-independent Unicode default case folding, pinned data version, not ASCII-only, not `to_lowercase` | Tests for ASCII, composed and decomposed forms, sharp S, Greek sigma, Turkish I, collisions. No overwrite or merge | data-model.md §1b |
+| O-2 | Narrow `pcs-application::import` | Idempotent, explicit conflicts, ports only, no infrastructure or Flutter dependency, not a facade, never modifies source files | m2-plan.md |
+| O-3 | No new files inside imported or user-managed folders (deferred) | Writes only in the managed root, staging and `.pcs-trash/` | local-disk-provider.md |
+| O-4 | Pause and resume across restarts deferred | Streaming, cancellation before commit, atomic publication, temp cleanup, crash recovery, no blind retry, 4 GiB under 64 MiB | m2-plan.md |
+| M2 | **Authorized** in seven sub-checkpoints | Each buildable and fully tested. No M3, encryption, Telegram or sync. Stop after M2 with a full evidence report | m2-plan.md |
+| GIT | Dependent Git commands run sequentially. Commit-message preparation never runs in parallel with the commit | – | – |
+
+**Vendored data (disclosed for your review, not a crate):** the official Unicode `CaseFolding-18.0.0.txt` (Unicode-3.0, an allowed license), pinned by SHA-256. It is the source of the O-1 case folding and avoids adding a case-folding crate.
 
 ### 1.4 Installation constraints (approved, apply to every install action)
 

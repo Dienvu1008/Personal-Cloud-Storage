@@ -1,6 +1,29 @@
-# C-3 Dependency List for M2 (for your approval)
+# C-3 Dependency List for M2
 
-Status: **Proposed. Nothing in section 2 or 3 has been added to the workspace.** Metadata was taken from crates.io on 2026-12-15. Transitive impact and Android compatibility were measured in a scratch project in `%TEMP%` (outside the repository) with `cargo tree` and `cargo check` for `x86_64-pc-windows-msvc` and `cargo ndk -t arm64-v8a check` (API 24, NDK 28.2). Both passed.
+## 0. Your decisions (M2 design review)
+
+| Item | Decision |
+|---|---|
+| `sha2 = "=0.11.3"`, `default-features = false` | **APPROVED.** Declared centrally in `[workspace.dependencies]`, pinned in `Cargo.lock` |
+| `unicode-normalization = "=0.1.26"`, `default-features = false` | **APPROVED.** Same. Its license `(MIT OR Apache-2.0) AND Unicode-3.0` must satisfy the license policy (MIT and Unicode-3.0 are both allowed) |
+| Remove `uuid` feature `v7` | **APPROVED**, provided the domain does not generate ids. Verified: the only enablers are `pcs-domain` and `pcs-ports` through the shared workspace entry, and no code calls a v7 constructor |
+| Remove unused declarations `tracing`, `tracing-subscriber`, `hkdf`, `aes-gcm`, direct `getrandom` | **APPROVED** (removal). Not to be re-added before their milestones are approved |
+| `deny.toml` | **APPROVED** with your policy: allow MIT, Apache-2.0, BSD-2-Clause, BSD-3-Clause, ISC, Zlib, Unicode-3.0; reject everything else; no copyleft by default; no wildcards; exceptions only with explicit documented approval; `private.ignore` only for `publish = false` workspace crates; the policy says nothing about the PCS product license |
+| RustSec advisory database | **APPROVED** download from `https://github.com/RustSec/advisory-db` only, stored under `D:\dev\security-data\`, configured per process, never committed, no advisory ignored without review |
+| The "two other small changes" (my items 3.2 and 3.3) | **NOT APPROVED.** Listed exactly in section 0a. **Not applied.** M2 is designed to work without them |
+
+## 0a. The two unapproved changes (exact content, not applied)
+
+| # | Exact change | Purpose | Impact | Status and M2 workaround |
+|---|---|---|---|---|
+| U-1 | Add `serde_json = { workspace = true }` to `[dependencies]` of `crates/pcs-infra-localdisk/Cargo.toml` | Write and read the managed-root sidecar files and the trash `meta.json` as JSON | No new crate in `Cargo.lock` (serde_json 1.0.157 is already compiled for `pcs-domain` tests and `arch-lint`). It becomes a **production** dependency of the Local Disk adapter, which it is not today | **Not applied.** M2 uses a small versioned line format (`key=value`, one per line, percent-escaped values) written and parsed by the adapter itself, with a fuzz-style round-trip test. File names change from `meta.json` to `meta.pcs` |
+| U-2 | Add `tempfile = { workspace = true }` to `[dev-dependencies]` of `pcs-infra-localdisk`, `pcs-application` and `pcs-testkit` | Unique temporary directories in tests that are removed afterwards | No new crate (tempfile 3.27.0 is already a dev dependency of `pcs-infra-sqlite`). Three more crates use it in tests only | **Not applied.** `pcs-testkit` provides a std-only `TestDir` (unique directory under the system temp directory, removed on drop) |
+
+If you later approve U-1 or U-2, the adapter or tests can switch without a design change.
+
+Original proposal follows (kept for the record).
+
+Status of the original proposal: superseded by section 0. Metadata was taken from crates.io on 2026-12-15. Transitive impact and Android compatibility were measured in a scratch project in `%TEMP%` (outside the repository) with `cargo tree` and `cargo check` for `x86_64-pc-windows-msvc` and `cargo ndk -t arm64-v8a check` (API 24, NDK 28.2). Both passed.
 
 Principle: add only what M2 needs, with default features off where possible. Everything else waits for the milestone that uses it.
 
@@ -58,7 +81,7 @@ I propose removing these from `[workspace.dependencies]` until they are approved
 | `fs2`, `sysinfo` (free space) | Free-space checks use the error from the write itself (`InsufficientSpace`) in M2. A pre-check needs platform APIs (`unsafe`) or a crate; proposed for M6 if needed |
 | `blake3` | SHA-256 is locked |
 
-## 6. cargo-deny policy (new, for approval)
+## 6. cargo-deny policy (original draft; superseded by your policy in section 0 and the committed `deny.toml`)
 
 **Finding:** `cargo-deny` 0.22.3 is installed, but the repository has **no `deny.toml`**. There were no checks to retain. I propose adding this file with the M2 dependency change:
 

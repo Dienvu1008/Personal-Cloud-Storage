@@ -14,13 +14,27 @@ Status: updated after your review. Approved items: AQ-01 (two hashes), AQ-02 (Te
 | Step | Rule |
 |---|---|
 | Display name | `name = NFC(input)` after validation (no separators, control characters, `.`/`..`, leading or trailing whitespace, over 255 bytes) |
-| Case policy | `CasePolicy::Insensitive` (proposed default, current behavior) or `CasePolicy::Sensitive`. One policy per owner, stored in the catalog. **The default needs your confirmation (M2 open item O-1).** |
-| Comparison key | Insensitive: `NFC(lowercase(NFC(name)))`. Sensitive: `NFC(name)`. Lower-casing can produce non-NFC text, hence the second NFC |
+| Case policy | `CasePolicy::Insensitive` (**approved default, O-1**) or `CasePolicy::Sensitive`. One policy per owner, stored in the catalog |
+| Comparison key | Insensitive: `NFC(full_case_fold(NFD(name)))`. Sensitive: `NFC(name)`. See section 1b |
 | Lookup | Queries are normalized with the same function, so a decomposed query finds a composed entry |
 | NFC collision | Two different raw names with equal `NFC` forms (for example `é` as U+00E9 and as U+0065 U+0301). Reported as `NAME_COLLISION` with reason `NFC` |
 | Case collision | Different `NFC` forms, equal key under the insensitive policy. Reported as `NAME_COLLISION` with reason `CASE` |
 | User actions (create, rename, move) | A collision is a validation error returned to the user. Nothing is changed |
 | Import | A collision creates no entry. The file's asset and storage object are recorded and a `NAME_COLLISION` conflict lists both physical paths. Never merged, renamed or overwritten automatically |
+
+### 1b. Case-folding algorithm (O-1, approved default)
+
+Three concerns stay separate: **NFC** (how names are stored), **Unicode case folding** (how the insensitive key is built), and **physical file-system case sensitivity** (a property of the disk, never inferred from the PCS policy and never changed by it).
+
+| Item | Specification |
+|---|---|
+| Algorithm | **Canonical caseless matching** (Unicode Standard, section 3.13, D145): `NFD(toCasefold(NFD(X)))`. PCS stores the NFC form of the result, `NFC(toCasefold(NFD(X)))`, which has the same equality, because two strings are canonically equivalent exactly when their NFC forms are equal |
+| `toCasefold` | **Full default case folding**: mappings with status **C** and **F** from `CaseFolding.txt`. Status **S** (simple) is not used. Status **T** (Turkic) is excluded, so the result is locale-independent |
+| Data | Official `CaseFolding-18.0.0.txt` from `https://www.unicode.org/Public/18.0.0/ucd/`, vendored at `crates/pcs-domain/data/CaseFolding-18.0.0.txt`, SHA-256 `a004797658a457bec4dc11683e39f69249ea3b595b752dbea6721c4c9f587b0d`, embedded with `include_str!` and parsed once. License Unicode-3.0 (allowed) |
+| Version pin | Unicode **18.0.0**, the same version as `unicode-normalization 0.1.26` (`UNICODE_VERSION = (18, 0, 0)`). A test fails if either version changes without the other |
+| Not used | Rust `str::to_lowercase` (a lowercase mapping, not case folding, and context-sensitive for final sigma), ASCII-only lowercasing, locale-dependent rules |
+| Expected results | `ß` and `ẞ` fold to `ss`. `Σ`, `σ` and `ς` fold to `σ`. `I` folds to `i`. `İ` (U+0130) folds to `i` + U+0307 (default, non-Turkic). `ı` (U+0131) has no folding and stays `ı`, so `ı` and `i` stay distinct |
+| Changing the data version | Needs a migration that recomputes every key and reports new collisions as conflicts. Never automatic |
 - **Hashes**: SHA-256, 32 bytes BLOB, with an `algo` column reserved for future changes.
 - **No provider-specific columns in domain tables** (Δ F-01).
 

@@ -2,11 +2,15 @@
 
 Status: Final draft for M2. Implements C-4 (approved) and C-5 (approved with conditions). Code follows after the C-3 dependency list is approved.
 
+**Metadata format.** `serde_json` was not approved for this crate (U-1), so sidecar and trash metadata files (`*.meta.pcs`, `meta.pcs`) use a versioned line format: the first line is `pcs-meta 1`, then one `key=value` per line in a fixed key order. Values are percent-escaped (`%`, newline, carriage return, `=` and non-printable bytes), so any path round-trips exactly. Unknown keys are rejected, which makes damage detectable. The parser is covered by round-trip and malformed-input tests.
+
+**Writes (O-3).** The provider writes only inside a managed root, its `.pcs-tmp/` staging areas and the provider-managed `.pcs-trash/`. It never creates new files inside imported or user-managed folders, except that restore puts a trashed file back where it was.
+
 ## 1. Root kinds
 
 | Kind | Purpose | Layout | M2 operations |
 |---|---|---|---|
-| **Managed root** | PCS-owned storage inside the app data directory (spec: internal application storage) | `objects/<first two hex chars of object id>/<object id>.obj`, sidecar `<object id>.meta.json`, `.pcs-tmp/`, `.pcs-trash/` | put, get, verify, list, find_by_marker, trash, restore, list_trash, purge |
+| **Managed root** | PCS-owned storage inside the app data directory (spec: internal application storage) | `objects/<first two hex chars of object id>/<object id>.obj`, sidecar `<object id>.meta.pcs`, `.pcs-tmp/`, `.pcs-trash/` | put, get, verify, list, find_by_marker, trash, restore, list_trash, purge |
 | **User directory root** | A folder the user selected. Files stay where they are, with their physical names untouched | User files anywhere below the root. PCS writes only inside the reserved names in section 4 | scan and import (catalog references files in place), get (export a copy), verify, list, trash, restore, list_trash, purge |
 
 **Not in M2:** writing new user-visible files into a user directory (`put` there returns `Unsupported`), resumable transfers, OS recycle bin, file-system change watching (`notify` is not requested).
@@ -30,7 +34,7 @@ Names that are not valid Unicode on disk cannot be represented and are **reporte
 2. Create `.pcs-tmp/<object id>.part` with create-new semantics (never overwrite).
 3. Stream from the source in 1 MiB chunks. Update SHA-256 while writing. Check cancellation between chunks.
 4. `sync_all` the temp file. Compare the size with the expected size.
-5. Write the sidecar `<object id>.meta.json.part` (marker, size, payload hash, optional clear hints), `sync_all`, rename into place.
+5. Write the sidecar `<object id>.meta.pcs.part` (marker, size, payload hash, optional clear hints), `sync_all`, rename into place.
 6. **Commit point:** rename `.part` to `objects/xx/<object id>.obj` (same volume by construction).
 7. Return `Stored`.
 
@@ -57,26 +61,26 @@ Logical deletion (trashing a `FileEntry` or a `FileAsset` in the catalog) is a c
 
 ### 5.1 Trash item layout
 
-`.pcs-trash/<trash id>/` holds `meta.json` and `payload`. `trash id` is `<storage object id>-<sequence>`, where the sequence increases per trash operation on that object. Repeated trash and restore cycles therefore never collide, and no randomness is needed.
+`.pcs-trash/<trash id>/` holds `meta.pcs` and `payload`. `trash id` is `<storage object id>-<sequence>`, where the sequence increases per trash operation on that object. Repeated trash and restore cycles therefore never collide, and no randomness is needed.
 
-`meta.json` (format version 1): `trash_id`, `state`, `original_locator`, `original_relative_path`, `object_kind`, `size`, `payload_hash` (when known), `trashed_at`, `method` (`rename` or `copy`), `provider_id`. It contains **no** file content and no secrets.
+`meta.pcs` (format version 1): `trash_id`, `state`, `original_locator`, `original_relative_path`, `object_kind`, `size`, `payload_hash` (when known), `trashed_at`, `method` (`rename` or `copy`), `provider_id`. It contains **no** file content and no secrets.
 
 ### 5.2 Trash (journaled)
 
 | Step | Same volume (preferred, condition 7) | Cross volume (condition 8) |
 |---|---|---|
-| 1 | Write `meta.json` with `state = PREPARING`, `sync_all` | same, `method = copy` |
+| 1 | Write `meta.pcs` with `state = PREPARING`, `sync_all` | same, `method = copy` |
 | 2 | Atomic rename original → `payload` | Copy original → `payload.part` in 1 MiB chunks with SHA-256 |
 | 3 | – | `sync_all`, compare size and hash with the original (re-read). On mismatch: delete `payload.part`, keep the original, error |
 | 4 | – | Rename `payload.part` → `payload`, then remove the original |
-| 5 | Update `meta.json` to `state = TRASHED` | same |
+| 5 | Update `meta.pcs` to `state = TRASHED` | same |
 
 A rename that fails with "not same device" (`EXDEV`, `ERROR_NOT_SAME_DEVICE`) switches to the copy method. This happens when the user directory contains mount points or junctions.
 
 ### 5.3 Restore (condition 3)
 
-1. Read `meta.json`. If missing or unreadable: the item is `DAMAGED` (condition 6, section 6).
-2. If the original path is free: rename `payload` back (copy-verify-remove across volumes), then mark `meta.json` `RESTORED` and remove the item directory.
+1. Read `meta.pcs`. If missing or unreadable: the item is `DAMAGED` (condition 6, section 6).
+2. If the original path is free: rename `payload` back (copy-verify-remove across volumes), then mark `meta.pcs` `RESTORED` and remove the item directory.
 3. If the original path is occupied: fail with `Collision`. Never overwrite. The caller may pass an explicit alternative relative path.
 4. Recreate missing parent directories of the original path.
 5. The catalog restore (entry, asset and storage object state) is the application's job (M3). The provider returns the restored locator.
@@ -96,7 +100,7 @@ A rename that fails with "not same device" (`EXDEV`, `ERROR_NOT_SAME_DEVICE`) sw
 | `PREPARING`, copy method, `payload.part` present | Remove `payload.part`. Original untouched |
 | `PREPARING`, copy method, `payload` and original both present | Compare hashes. Equal: remove original, mark `TRASHED`. Different: keep both, mark `DAMAGED`, report |
 | `RESTORED` item directory still present | Remove the directory if the original exists at the recorded path with the recorded size |
-| Payload without `meta.json` | Orphan item: listed, never purged automatically |
+| Payload without `meta.pcs` | Orphan item: listed, never purged automatically |
 
 ### 5.6 Other failures
 

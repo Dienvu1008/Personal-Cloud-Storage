@@ -37,6 +37,21 @@ Each sub-checkpoint ends with the full gate green: `cargo fmt --all --check`, `c
 | N-9 | Import of two physical files whose names are NFC-equal (Linux: two real files; Windows: NTFS stores both forms as distinct names, tested on Windows) creates one entry and one `NAME_COLLISION` conflict. Both physical files are untouched on disk |
 | N-10 | Physical names on disk and `FileAsset.original_name` are byte-for-byte unchanged after import, rename and move of the entry |
 
+### 2.1a Case folding (O-1)
+
+| ID | Test |
+|---|---|
+| CF-1 | ASCII: `Report.PDF`, `report.pdf`, `REPORT.pdf` produce one key and collide |
+| CF-2 | Composed and decomposed: `Café` (U+00E9) and `CAFE\u{301}` produce one key |
+| CF-3 | German sharp S: `straße`, `STRASSE`, `strasse` and `STRAẞE` (U+1E9E) produce one key |
+| CF-4 | Greek sigma: `ΟΔΟΣ`, `οδοσ` and `οδος` (final ς) produce one key |
+| CF-5 | Turkish I, default non-Turkic folding: `I` and `i` collide. `İ` (U+0130) folds to `i\u{307}` and therefore does **not** collide with `i`. `ı` (U+0131) collides with neither `i` nor `I` |
+| CF-6 | `to_lowercase` differs from case folding: at least one vendored F mapping (`ß`) where `to_lowercase` would not match, proving the implementation does not use it |
+| CF-7 | Vendored data integrity: SHA-256 equals the pinned value, header names version 18.0.0, entry counts C=1501, F=105, S=32, T=2, and `unicode_normalization::UNICODE_VERSION == (18, 0, 0)` |
+| CF-8 | Determinism: every C and F mapping in the file is applied exactly as listed. T and S rows are never applied |
+| CF-9 | Collision after normalization and folding: creating a sibling that differs only by case or normal form fails and changes nothing. Import of such a file opens `NAME_COLLISION` with the right reason (`NFC` or `CASE`). No overwrite or merge |
+| CF-10 | Sensitive policy: `Report.pdf` and `report.pdf` are distinct, NFC still applied |
+
 ### 2.2 Provider core (managed root)
 
 | ID | Test |
@@ -113,7 +128,17 @@ AT-1 to AT-9 as defined in provider-contract.md section 9.
 
 Phase 01 acceptance criterion 5 (upload, download, rename, move, copy/reference and delete semantics) is **partly** met by M2 at the provider level. The catalog use cases for rename, move, reference copy and logical delete are M3.
 
-## 4. Open items needing your answer before or during M2
+## 3a. Decisions applied (M2 design review)
+
+| Item | Decision | Effect on M2 |
+|---|---|---|
+| O-1 | Case-insensitive default. Deterministic, locale-independent Unicode default case folding, pinned data version | data-model.md section 1b. Tests CF-1..CF-10. No new crate (vendored Unicode data) |
+| O-2 | Narrow `pcs-application::import` approved: idempotent, explicit conflicts, ports only, no infrastructure or Flutter dependency, never modifies source files, not a general facade | M2.5 |
+| O-3 | Deferred: no new files inside imported or user-managed folders. Writes allowed only in the managed root, staging areas and the provider-managed `.pcs-trash/` | `put` on a user-directory root returns `Unsupported` |
+| O-4 | Pause and resume across restarts deferred. Still required: bounded-memory streaming, cancellation before commit, atomic publication, temp cleanup, crash recovery and reconciliation, no blind retry after an unknown outcome, 4 GiB at under 64 MiB peak | Kept in L-tests, AT-4, AT-8 and M2-A4 |
+| U-1, U-2 | Not approved | Line-format metadata (`meta.pcs`) instead of JSON. `pcs-testkit::TestDir` instead of `tempfile` |
+
+## 4. Open items (all answered, kept for the record)
 
 | ID | Question | Proposal | Needed before |
 |---|---|---|---|
