@@ -127,6 +127,48 @@ fn any_telegram_or_tdlib_crate_is_rejected_while_the_gate_is_closed() {
 }
 
 #[test]
+fn async_runtime_in_ports_or_infrastructure_is_rejected() {
+    for (krate, runtime) in [
+        ("pcs-ports", "tokio"),
+        ("pcs-infra-localdisk", "async-trait"),
+        ("pcs-application", "futures"),
+    ] {
+        let m = synthetic(
+            &["pcs-domain", "pcs-ports", krate],
+            &[runtime],
+            &[(krate, runtime)],
+        );
+        let v = arch_lint::check(&m, false).unwrap();
+        assert!(
+            rules(&v).contains(&"R7-runtime"),
+            "{krate} -> {runtime}: {v:#?}"
+        );
+    }
+}
+
+#[test]
+fn async_runtime_reached_transitively_is_rejected_but_allowed_in_the_composition_root() {
+    let m = synthetic(
+        &[
+            "pcs-domain",
+            "pcs-ports",
+            "pcs-infra-localdisk",
+            "pcs-core-api",
+        ],
+        &["helper", "tokio"],
+        &[
+            ("pcs-infra-localdisk", "helper"),
+            ("helper", "tokio"),
+            ("pcs-core-api", "tokio"),
+        ],
+    );
+    let v = arch_lint::check(&m, false).unwrap();
+    let r7: Vec<_> = v.iter().filter(|x| x.rule == "R7-runtime").collect();
+    assert_eq!(r7.len(), 1, "only the infra crate is a violation: {v:#?}");
+    assert!(r7[0].detail.contains("pcs-infra-localdisk"));
+}
+
+#[test]
 fn dev_dependencies_do_not_count_as_layering_edges() {
     let mut m = synthetic(
         &[

@@ -51,6 +51,21 @@ pub const DB_CRATES: [&str; 2] = ["rusqlite", "libsqlite3-sys"];
 /// No crate in the workspace graph may have a name containing one of these (LD-07, INV-29: no Telegram code yet).
 pub const FORBIDDEN_NAME_PARTS: [&str; 4] = ["tdlib", "tdjson", "telegram", "grammers"];
 
+/// Async runtimes and runtime-coupled helpers (C-1). Only the composition root may choose an executor.
+pub const RUNTIME_CRATES: [&str; 8] = [
+    "tokio",
+    "async-std",
+    "smol",
+    "async-executor",
+    "futures",
+    "futures-executor",
+    "async-trait",
+    "async-global-executor",
+];
+
+/// Workspace crates allowed to reach a runtime crate (the composition root, later).
+pub const RUNTIME_ALLOWED_IN: [&str; 1] = ["pcs-core-api"];
+
 /// Source text that must not appear in protected crates (INV-01, ADR-0005, LD-08).
 pub const FORBIDDEN_SOURCE: [&str; 8] = [
     "rusqlite",
@@ -231,6 +246,22 @@ pub fn check(meta: &Value, check_source: bool) -> Result<Vec<Violation>, String>
                 rule: "R4-telegram-gate",
                 detail: format!("crate {name} is in the dependency graph"),
             });
+        }
+    }
+    // R7: no async runtime below the composition root (C-1).
+    for id in &g.workspace {
+        let me = g.name(id).to_string();
+        if RUNTIME_ALLOWED_IN.contains(&me.as_str()) || me == "arch-lint" {
+            continue;
+        }
+        for (dep, path) in g.closure(id) {
+            let dn = g.name(&dep);
+            if RUNTIME_CRATES.contains(&dn) {
+                v.insert(Violation {
+                    rule: "R7-runtime",
+                    detail: format!("{me} reaches runtime crate {dn}: {}", path.join(" -> ")),
+                });
+            }
         }
     }
     // R5, R6: source rules for protected crates.

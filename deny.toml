@@ -1,0 +1,63 @@
+# cargo-deny policy (approved in the M2 design review).
+#
+# This file is a DEPENDENCY policy. It does not select or imply a license for PCS itself.
+# PCS has no declared product license yet; internal crates are `publish = false` and are
+# ignored for license checks only for that reason (`licenses.private.ignore`).
+#
+# Exceptions (extra licenses, ignored advisories, banned-crate skips) require explicit,
+# documented approval in docs/00-governance/decision-register.md before they are added here.
+#
+# Advisory database: not configured here, so the repository contains no machine path.
+# The approved local copy is passed per process (see docs/03-implementation/m2-plan.md).
+
+[graph]
+# Only the targets PCS builds for. Platform-specific crates for other targets (for example
+# WebAssembly or UEFI support crates) are not part of any PCS build.
+targets = [
+  "x86_64-pc-windows-msvc",
+  "aarch64-linux-android",
+  "x86_64-linux-android",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "aarch64-apple-ios",
+]
+all-features = false
+
+[licenses]
+# Reject everything not listed. No copyleft license is listed. No wildcards.
+allow = [
+  "MIT",
+  "Apache-2.0",
+  "BSD-2-Clause",
+  "BSD-3-Clause",
+  "ISC",
+  "Zlib",
+  "Unicode-3.0",
+]
+confidence-threshold = 0.93
+# No license exceptions are approved.
+exceptions = []
+
+[licenses.private]
+# Applies only to workspace crates with `publish = false`.
+ignore = true
+
+[bans]
+# Report duplicate versions; do not silence them automatically.
+multiple-versions = "warn"
+wildcards = "deny"
+# Internal path dependencies are `publish = false` and therefore allowed without a version.
+allow-wildcard-paths = true
+# Architectural bans (no async runtime below the composition root, no Telegram crates while the
+# compliance gate is closed) are enforced by tools/arch-lint, which knows the layering.
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
+allow-git = []
+
+[advisories]
+# Defaults: vulnerabilities and unmaintained/unsound notices are reported. No advisory is ignored.
+ignore = []
