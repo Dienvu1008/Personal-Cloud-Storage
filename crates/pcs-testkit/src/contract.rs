@@ -83,9 +83,21 @@ fn read_back(
 
 /// Runs the whole suite. Panics with a descriptive message on the first violation.
 pub fn run(p: &dyn StorageProvider, seed: Seed<'_>) {
+    run_inner(p, seed, true);
+}
+
+/// Runs the suite without the trash, restore and purge section. Only for a provider whose trash
+/// is not implemented yet (Local Disk during M2.3). Every provider must pass `run` by the end of M2.
+pub fn run_core(p: &dyn StorageProvider, seed: Seed<'_>) {
+    run_inner(p, seed, false);
+}
+
+fn run_inner(p: &dyn StorageProvider, seed: Seed<'_>, with_trash: bool) {
     let scratch = TestDir::new("contract");
     let caps = block_on(p.capabilities()).unwrap_or_else(|e| panic!("capabilities: {e}"));
-    assert!(caps.trash, "Phase 01 providers declare a trash");
+    if with_trash {
+        assert!(caps.trash, "Phase 01 providers declare a trash");
+    }
     assert!(
         !caps.resumable_put && !caps.resumable_get,
         "no resume in Phase 01 providers (O-4)"
@@ -248,7 +260,24 @@ pub fn run(p: &dyn StorageProvider, seed: Seed<'_>) {
         assert!(seen.contains(&l.0), "listing misses an object");
     }
 
-    // Trash, list, restore, trash again, purge.
+    if with_trash {
+        trash_section(p, &scratch, loc_b);
+    }
+
+    // Cancellation before start.
+    let c = ctx("cancelled");
+    c.cancel.cancel();
+    assert!(
+        matches!(
+            block_on(p.verify(loc_a, VerifyLevel::Size, c)),
+            Err(ProviderError::Cancelled)
+        ),
+        "a cancelled context is honored before start"
+    );
+}
+
+/// Trash, list, restore, trash again, purge.
+fn trash_section(p: &dyn StorageProvider, scratch: &TestDir, loc_b: ProviderLocator) {
     let t = block_on(p.trash(loc_b.clone(), ctx("trash")))
         .unwrap_or_else(|e| panic!("trash: {e}"))
         .trash;
@@ -273,7 +302,7 @@ pub fn run(p: &dyn StorageProvider, seed: Seed<'_>) {
     ))
     .unwrap_or_else(|e| panic!("restore: {e}"));
     assert_eq!(r.locator, loc_b, "restore returns to the original locator");
-    let (bytes, _) = read_back(p, &scratch, &loc_b, "get-b.tmp");
+    let (bytes, _) = read_back(p, scratch, &loc_b, "get-b.tmp");
     assert_eq!(bytes, b"second object", "restored bytes identical");
     let again = block_on(p.restore(
         RestoreRequest {
@@ -315,16 +344,5 @@ pub fn run(p: &dyn StorageProvider, seed: Seed<'_>) {
     assert!(
         matches!(missing, Err(ProviderError::NotFound)),
         "trash of a missing object: {missing:?}"
-    );
-
-    // Cancellation before start.
-    let c = ctx("cancelled");
-    c.cancel.cancel();
-    assert!(
-        matches!(
-            block_on(p.verify(loc_a, VerifyLevel::Size, c)),
-            Err(ProviderError::Cancelled)
-        ),
-        "a cancelled context is honored before start"
     );
 }

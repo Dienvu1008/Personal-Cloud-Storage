@@ -8,7 +8,11 @@ publish.workspace = true
 [lints]
 workspace = true
 
-# Stub (M2). Only the intended layering edges are declared. External crates are added with the code that uses them.
 [dependencies]
 pcs-domain = { workspace = true }
 pcs-ports = { workspace = true }
+# Approved C-3: SHA-256 for hashing and verification.
+sha2 = { workspace = true }
+
+[dev-dependencies]
+pcs-testkit = { workspace = true }
