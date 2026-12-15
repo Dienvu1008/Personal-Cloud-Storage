@@ -250,7 +250,6 @@ dependencies = [
  "pcs-domain",
  "serde",
  "thiserror",
- "uuid",
 ]
 
 [[package]]

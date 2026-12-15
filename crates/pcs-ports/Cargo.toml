@@ -12,4 +12,3 @@ workspace = true
 pcs-domain = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }
-uuid = { workspace = true }

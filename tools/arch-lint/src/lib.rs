@@ -22,7 +22,7 @@ pub fn allowed_external(krate: &str) -> &'static [&'static str] {
             "zeroize",
             "unicode-normalization",
         ],
-        "pcs-ports" => &["uuid", "serde", "thiserror"],
+        "pcs-ports" => &["serde", "thiserror"],
         // Grows in M3 (for example sha2, serde_json, tracing). Each addition is a reviewed change to this list.
         "pcs-application" => &[],
         _ => &[],

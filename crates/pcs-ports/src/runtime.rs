@@ -8,8 +8,10 @@ pub trait Clock: Send + Sync {
     fn now_ms(&self) -> Millis;
 }
 
+/// Generates new 16-byte identifiers (UUIDv7 in production, M3). Raw bytes keep implementers free of
+/// any UUID library; domain id types are built with `from_bytes`.
 pub trait IdGenerator: Send + Sync {
-    fn new_uuid(&self) -> uuid::Uuid;
+    fn new_id(&self) -> [u8; 16];
 }
 
 #[derive(Debug, Error)]
@@ -53,8 +55,34 @@ impl CancelToken {
     }
 }
 
+/// Requests cancellation of `token` when dropped (CN-2: dropping a provider future cancels its work).
+#[derive(Debug)]
+pub struct CancelOnDrop {
+    token: CancelToken,
+    armed: bool,
+}
+impl CancelOnDrop {
+    pub fn new(token: CancelToken) -> Self {
+        Self { token, armed: true }
+    }
+    /// The operation completed: dropping no longer cancels.
+    pub fn disarm(&mut self) {
+        self.armed = false;
+    }
+}
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.token.cancel();
+        }
+    }
+}
+
+/// Progress reporting. Must not block. Called at a bounded rate by providers.
 pub trait ProgressSink: Send + Sync {
     fn report(&self, done_bytes: u64, total_bytes: u64);
+    /// Only called by providers that declare resumable transfers.
+    fn checkpoint(&self, _token: crate::provider::ResumeToken) {}
 }
 
 #[derive(Debug, Error)]
