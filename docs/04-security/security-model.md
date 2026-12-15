@@ -47,6 +47,12 @@ Not in scope: nation-state attackers, malware with administrator access, and a c
 | Account records | Store `secret_ref` only (a handle), never the secret. |
 | Keystore on Android | Shim over Android Keystore through JNI. Spike S-06. |
 
+## 3a. Encryption is opt-in (AQ-09)
+Encryption is off by default and is configured per provider. Enabling it affects new uploads to that provider only. It is never enabled silently, for existing files, or as a side effect of any other action. No encrypted upload is created until the recovery key has been shown and the user has passed the retype confirmation (`recovery_state = CONFIRMED`). Confirmation proves the user can read the key. It does not prove an off-device backup exists, and the UI says so (ADR-0010).
+
+## 3b. Plaintext after decryption (AQ-10)
+Decrypted content for previews and "open" exists only in memory or in registered, app-private temporary files with random names. Previews and cache entries of encrypted objects are encrypted at rest under a key derived from the master key. Temp files are removed after use, at startup, on logout and on "clear temporary files". Secure erasure on SSDs is not claimed. External-app opens and exports leave PCS control and the UI says so. Full rules: [ADR-0017](../adr/0017-local-preview-and-temporary-file-handling.md).
+
 ## 4. Key hierarchy (ADR-0010)
 
 ```text
@@ -70,7 +76,7 @@ Passphrase  (optional, user-held)
 - **Rotation**: MK rotation is not automatic. A new `key_id` can be created for new files. Re-encrypting old files is an explicit, resumable job that re-uploads them.
 - **Remote copy of the bundle**: only the `RECOVERY_KEY` slot may be uploaded, and only with the user's consent (INV-20).
 - **Recovery key encoding**: 256 bits with a checksum, shown as grouped Base32 or as BIP-39 words [decision pending in ADR-0010].
-- **Forced confirmation**: the user must prove they saved the recovery key (retype a few words or characters) before the first encrypted upload (INV-26).
+- **Forced confirmation**: the user must retype selected groups of the recovery key before recovery counts as configured and before the first encrypted upload (INV-26). The state is `NOT_CONFIGURED → KEY_GENERATED → CONFIRMED`, with `NEEDS_ATTENTION` when a later change needs the user.
 - **Honest failure**: if the MK and every slot are gone, encrypted files are unrecoverable. The UI says so before the user enables encryption. Telegram cannot restore them.
 
 ## 5. Encryption envelope `PCS_ENVELOPE_V1`

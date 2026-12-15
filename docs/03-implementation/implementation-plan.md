@@ -7,7 +7,7 @@ The spec's phase order (00 to 08, plus deferred 09) is kept. Changes are marked 
 | Gate | Condition | Blocks |
 |---|---|---|
 | G-0 Planning approval | You approve this documentation set and the decisions marked AQ | Any code |
-| G-1 Toolchain approval | You approve install items (AQ-11) | Spikes that need new tools |
+| G-1 Toolchain approval | You approve install items individually (AQ-11, table in install-review-I01-I06.md). **Not yet approved.** | Spikes that need new tools |
 | G-2 Compliance | Telegram policy review is approved by you, with Telegram's written answer where obtainable (ADR-0012) | Production Telegram adapter (Phase 03), any real-account use |
 | G-3 Technical feasibility | Spikes S-01..S-06 pass their exit criteria | Phase 01 baseline pinning |
 | G-4 Baseline | Versions pinned, ADRs moved from Proposed to Accepted | Phase 01 start |
@@ -25,10 +25,12 @@ Every phase is developed and verified on **Windows 11 first**, then validated on
 | S-01 Baseline | Create a throwaway Flutter + Rust hello-world on Windows and Android. Record `flutter doctor`, builds, exact versions. | Both builds run. Version list recorded. | G-1 |
 | S-02 FRB boundary | Command, query and event stream. A Rust core that starts without Flutter. A core that survives engine detach on Android. | Calls round-trip. Stream delivers 10,000 events in order. The core keeps a counter alive with no UI. | S-01 |
 | S-03 TDLib build | Build `tdjson` from a pinned commit for Windows. Android through CI. Load it dynamically from Rust and call `getOption("version")`. | A Rust test loads the library and prints the version on both platforms. Build is reproducible from scripts. | G-1 |
-| S-04 Telegram transport | On **test DCs only**: authentication state machine, create a private channel, upload and download a 100 MB and a 1 GB file, `getChatHistory` paging, marker search, delete detection, restart mid-upload, FLOOD_WAIT behavior, runtime file-size limit discovery. | Each scenario has a recorded result. Answers to AS-02 and AS-03. Disk-use measurement for encrypted upload (F-13). | S-03, G-1, `api_id` (AQ-13) |
-| S-05 SQLite protection | Compare SQLCipher CE, OS-level only, and (for the report only) field-level, using rusqlite. FTS5 availability. Benchmarks at 10K and 100K rows. | A filled-in comparison for ADR-0006 with measured numbers on Windows and Android. | S-01 |
+| S-04 Telegram transport | **Preparation done, execution not approved.** On **test DCs only** (no personal account, no production sessions, no personal data; see telegram-test-credentials.md): authentication state machine, create a private channel, upload and download a 100 MB and a 1 GB file, `getChatHistory` paging, marker search, delete detection, restart mid-upload, FLOOD_WAIT behavior, runtime file-size limit discovery. | Each scenario has a recorded result. Answers to AS-02 and AS-03. Disk-use measurement for encrypted upload (F-13). | S-03, G-1, `api_id` (AQ-13) |
+| S-05a SQLite access (rusqlite vs sqlx), plain SQLite | Compare build, footprint, FTS5, performance, Android cross-compile. | **Done** (no installation). Evidence: `docs/evidence/step3/s05a-sqlite-access-results.md`. | – |
+| S-05b SQLite protection | Compare SQLCipher CE, OS-level only and field-level (report only) with the access library you choose. Build, performance, migration, backup, recovery, licensing, maintenance (criteria in ADR-0006). Benchmarks at 10K, 100K, 500K rows. | A filled-in comparison with measured numbers on Windows and Android. | Needs I-03, I-04 (OpenSSL), and your ADR-0005 decision |
 | S-06 Android shims | Android Keystore access from Rust through JNI. Foreground-service and user-initiated transfer job hosting a headless core. | A key is stored and read after process restart. A headless core continues work with the Activity gone. | S-02 |
-| S-07 Compliance | Execute the process in ADR-0012. Send questions (AQ-12). Record answers. | Written assessment signed off by you. | – |
+| S-07 Compliance | Execute the process in ADR-0012. Questions are **prepared, not sent** (AQ-12). Sending needs your approval of the text and a destination. Record answers. | Written assessment signed off by you. | A verified official route (none found yet) |
+| S-08 iOS real-device background test | Tests iOS-1 to iOS-7 in ADR-0011 on a physical iPhone and test-DC account. Separate from CI. | Recorded results. No assumption that URLSession background transfers apply to MTProto. | S-03 for iOS (CI build), an Apple developer account, a physical iPhone |
 
 **Phase 00 deliverables** (spec): ADRs, compatibility report (this matrix after spikes), TDLib integration prototype, compliance assessment, risk register, approved baseline.
 
@@ -38,7 +40,7 @@ Every phase is developed and verified on **Windows 11 first**, then validated on
 
 Scope: Rust workspace, Flutter shell, domain entities (including the Δ fields), provider interfaces, SQLite with migration runner, error model, logging with redaction, security foundation (key types, envelope format, secret wrapper), test infrastructure, CI.
 
-**Δ AQ-07**: the schema includes `plaintext_hash`, `payload_hash`, `encryption_mode`, `key_id`, `intent_marker`, `layout`, the `conflicts` table, and `key_bundle_meta` from the first migration. Encryption features come later, but their columns do not need a user-data migration.
+**AQ-07 (approved)**: encryption is not on by default and not required in the MVP flow, but the schema includes `plaintext_hash`, `payload_hash`, `encryption_mode`, `key_id`, `intent_marker`, `layout`, the `conflicts` table, and `key_bundle_meta` from the first migration. Encryption features come later, but their columns do not need a user-data migration.
 
 Acceptance (spec) plus:
 - App starts on Windows and Android. The database survives restart.
@@ -62,7 +64,7 @@ Acceptance per spec, plus: kill-the-process tests at each step of upload, with n
 
 ## 7. Phase 04: Virtual filesystem
 
-Scope per spec. Adds aliases and the conflict model. **Δ AQ-08**: a basic local manifest export (ADR-0009, without remote storage and without encryption options) is built here, because once the catalog holds organized user data, losing it is a real risk.
+Scope per spec. Adds `FileEntry` logical references, favorites, collections, tags and the conflict model. **AQ-08 (approved)**: a minimal, versioned manifest export is built here (ADR-0009): plaintext export with a warning, verify-only import, restore into an empty installation. It must be independently testable and **must not depend on Telegram**. CI runs its tests with the `telegram` feature off. Encryption of the manifest, remote copies, rolling backups and key bundles arrive in Phase 07.
 
 ## 8. Phase 05: File explorer UI
 

@@ -1,6 +1,6 @@
 # PCS Documentation Index
 
-Status: **Step 2 deliverables, pending owner approval.** No production code exists. No dependencies were installed. No Telegram authentication was performed.
+Status: **Step 2 documents updated after your review (Step 3 revision).** No production code exists. No dependencies were installed. No Telegram authentication was performed. Throwaway spike code is in `spikes/` and is not production code.
 
 ## Reading order
 
@@ -20,11 +20,16 @@ Status: **Step 2 deliverables, pending owner approval.** No production code exis
 | 12 | [00-governance/risk-register.md](00-governance/risk-register.md) | Risks with likelihood, impact, mitigation |
 | 13 | [00-governance/invariants.md](00-governance/invariants.md) | INV-01..20 (locked) plus proposed additions, with enforcement |
 | 14 | [00-governance/engineering-rules.md](00-governance/engineering-rules.md) | Rules 1..15 (locked) plus proposed practices, definition of done |
-| 15 | [adr/](adr/README.md) | Architecture Decision Records (all Proposed) |
+| 15 | [adr/](adr/README.md) | Architecture Decision Records (all Proposed, some record approved directions) |
+| 16 | [02-architecture/install-review-I01-I06.md](02-architecture/install-review-I01-I06.md) | Install review table. **Nothing approved or installed.** |
+| 17 | [04-security/telegram-test-credentials.md](04-security/telegram-test-credentials.md) | How test API credentials are obtained and stored (AQ-13) |
+| 18 | [04-security/telegram-correspondence/README.md](04-security/telegram-correspondence/README.md) | Contact-route verification and the **unsent** draft questions (AQ-12) |
+| 19 | [evidence/step3/s05a-sqlite-access-results.md](evidence/step3/s05a-sqlite-access-results.md) | Measured evidence for ADR-0005 |
 
 ## Conventions
 
-- **[LOCKED]**: explicitly approved by the owner, either in the original specification or in a later instruction. Changing one needs the owner's explicit approval.
+- **Approved / [LOCKED]**: explicitly approved by the owner, either in the original specification or in a later instruction. **Proposed** and **Deferred** items are listed in the decision register.
+- **[LOCKED]** (same as approved): Changing one needs the owner's explicit approval.
 - **[PROPOSED]**: a recommendation. It becomes locked only when the owner approves it, and then its ADR moves to `Accepted`.
 - **[VERIFIED]**: confirmed in this session from an official source or from the local machine.
 - **[UNVERIFIED]**: stated from general knowledge. It must be confirmed by a Phase 00 spike before anyone relies on it.

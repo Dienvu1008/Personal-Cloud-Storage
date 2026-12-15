@@ -1,6 +1,6 @@
 # ADR-0015: Platform priority and CI strategy
 
-Status: Proposed
+Status: Proposed. AQ-14 approved: CI for Linux, macOS and iOS build/test where available. CI validation must be clearly distinguished from real-device validation.
 Locked decisions touched: LD-08 (platform priority), P-08, NFR-PORT-01
 
 ## Context
@@ -19,6 +19,21 @@ You set the order: Windows 11 (primary), Android (secondary), then Linux, macOS,
 5. **CI**: GitHub Actions or an equivalent (final choice at Phase 01). Jobs per testing-strategy §9. Native TDLib artifacts are built per platform and cached by the pinned version and checksum.
 6. **Native builds on this machine**: Windows only. Android natives for TDLib come from CI artifacts unless a local route is approved (I-23).
 7. **Android specifics**: minSdk 24 and targetSdk 36 (Flutter 3.47.2 defaults), NDK 28.2.13676358 (Flutter's pinned default and installed). ABIs: `arm64-v8a` and `x86_64`, with `armeabi-v7a` optional.
+
+## Validation levels (never conflated in reports)
+| Level | Meaning | Applies to |
+|---|---|---|
+| V0 Not validated | Code exists. No build or test result. | |
+| V1 CI build | Compiles for the target in CI. | Linux, macOS, iOS, Android ABIs |
+| V2 CI test | Unit and integration tests pass on a CI runner (host or emulator or simulator). | Linux, macOS, Android emulator, iOS simulator |
+| V3 Real device or real OS session | Tests ran on physical hardware or a real desktop session, including background, power and permission behavior. | Windows 11 (this machine), a physical Android device, a physical iPhone, physical Mac and Linux machines |
+| V4 Release channel | Install through the real distribution path (store, package, installer) and exercised. | Phase 08 |
+
+Rules:
+- Every phase report states the level reached per platform. A platform at V1 or V2 is **not** reported as "supported".
+- Behavior that depends on the OS lifecycle (background execution, keystore, file permissions, power, sandbox) needs V3. This includes **all iOS TDLib background behavior**, which is tested separately on a real iPhone (ADR-0011, iOS-1 to iOS-7).
+- Simulators and emulators do not validate background limits, keystore hardware backing, or battery policy.
+- The only V3 platform available now is Windows 11 on this machine. A physical Android device is needed for Android V3 (the emulator and system images are not installed).
 
 ## Alternatives considered
 - Windows only first and port later: violates "cross-platform from the beginning".

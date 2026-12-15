@@ -106,9 +106,9 @@ Documented additions are §3.1 (allowed) and §3.2 (list every monetization meth
 | C. Not approved | A storage-only client is not allowed | The Telegram provider is dropped or limited to personal, non-distributed use [INT: even personal use must comply]. Ship Local Disk and the first alternative provider. The domain model needs no change, which is the purpose of P-01. |
 | D. No answer | Telegram does not reply | The owner decides on the residual risk. Recommended default is "do not ship Telegram commercially". Personal-use builds are a separate decision. |
 
-## 8. Questions to submit to Telegram (AQ-12)
+## 8. Questions to submit to Telegram (AQ-12: prepared, not sent)
 
-Contact route: the public documentation I retrieved gives only `my.telegram.org` (api_id registration and developer notices) and `recover@telegram.org` (account bans). It does not name a channel for policy questions. [OPEN] Options to try: the support channel linked from `my.telegram.org`, the address attached to the registered developer account, or Telegram's contact page. Ask the owner to choose.
+Contact route: **no verified official route for binding API policy answers was found.** The documented routes are one-way developer notices, `recover@telegram.org` (account bans only) and unrelated reporting addresses. Details and your action items: [telegram-correspondence/README.md](telegram-correspondence/README.md). The final-form message is in [telegram-correspondence/questions-draft.md](telegram-correspondence/questions-draft.md) and is **DRAFT, NOT SENT** (AQ-12: preparation only).
 
 | # | Question |
 |---|---|
@@ -144,7 +144,8 @@ Keep a dated record of questions and answers under `docs/04-security/telegram-co
 | Item | State |
 |---|---|
 | Desk review of public texts | Done (this document) |
-| Questions sent to Telegram | Not sent. Awaiting AQ-12 |
+| Questions prepared | Done (draft). **Not sent.** You must approve the final text and the destination |
+| Verified official route | **None found** (see telegram-correspondence/README.md) |
 | Telegram's written answer | None |
 | Owner decision | Pending |
 | Gate G-2 | **Closed** |

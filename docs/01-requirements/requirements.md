@@ -17,7 +17,8 @@ Out of scope: web app, OS virtual drives, FUSE, File Provider, DocumentsProvider
 | FR-CAT-02 | Folders: create, rename, move, delete, with no cycles and unique sibling names. | L |
 | FR-CAT-03 | Files: move, rename, copy, delete, restore, view properties. | L |
 | FR-CAT-04 | Rename and move never trigger a content transfer. | L (INV-04/05) |
-| FR-CAT-05 | Copy is explicit: **logical reference** (alias) or **physical content copy**. The operation is never inferred. | L; model P (ADR-0014) |
+| FR-CAT-05 | Copy is explicit: **logical reference** (a new `FileEntry` for the same asset) or **physical content copy** (new asset and storage objects). The operation is never inferred. | L; model approved (AQ-04, ADR-0014) |
+| FR-CAT-11 | One `FileAsset` can have several `FileEntry` nodes (multiple locations). `StorageObject` is independent of folders. | Approved (AQ-04) |
 | FR-CAT-06 | Delete is explicit about scope: remove from catalog, remove one storage object, or remove every replica. | L (INV-10) |
 | FR-CAT-07 | Collections (many-to-many with assets), including a system Favorites collection. | L; model P |
 | FR-CAT-08 | Tags (many-to-many with assets). | L; model P |
@@ -41,7 +42,7 @@ Out of scope: web app, OS virtual drives, FUSE, File Provider, DocumentsProvider
 | FR-TRF-03 | An upload is not "available remotely" until verification succeeds. | L (INV-07) |
 | FR-TRF-04 | The local original is preserved until the remote copy is verified. | L |
 | FR-TRF-05 | Downloads write to a temporary file, verify, then atomically move into place. Partial files are never visible as complete. | L (INV-09) |
-| FR-TRF-06 | The transfer engine survives process death. Uncertain outcomes are reconciled, not guessed. | L (INV-08); detail P (ADR-0011) |
+| FR-TRF-06 | The transfer engine survives process death. Every uncertain upload outcome is reconciled before any retry. | L (INV-08, LD-16); model approved (AQ-06) |
 | FR-TRF-07 | On mobile, suspension is a normal state. Transfers resume without duplicating uploads. | P (ADR-0011) |
 
 ### 2.4 Cache
@@ -62,10 +63,12 @@ Out of scope: web app, OS virtual drives, FUSE, File Provider, DocumentsProvider
 | ID | Requirement | Tag |
 |---|---|---|
 | FR-SEC-01 | Credentials and keys live in the OS secure store. Never in logs, Git, or ordinary files. | L (INV-14) |
-| FR-SEC-02 | Optional client-side encryption before upload (AES-256-GCM, per-file random key, Argon2id for passphrase keys, versioned envelope). | L; design P (ADR-0010) |
+| FR-SEC-02 | Optional client-side encryption before upload (AES-256-GCM, per-file random key, Argon2id for passphrase keys, versioned envelope). **Off by default. Enabled per provider. Never silently enabled for existing or all files.** | L; AQ-09 approved (ADR-0010) |
+| FR-SEC-05 | A recovery key is generated when encryption is enabled. Encryption cannot be used until the user confirms they stored it. Recovery counts as configured only after that confirmation. | Approved (AQ-09) |
+| FR-SEC-06 | Previews of encrypted content are generated locally after decryption, with controlled temp files, protected caches and cleanup. | Approved (AQ-10, ADR-0017) |
 | FR-SEC-03 | A user-controlled key recovery path that does not depend on Telegram or a PCS server. | L requirement; design P |
-| FR-SEC-04 | Two hashes: `plaintext_hash` and `payload_hash`. | P (ADR-0007) |
-| FR-REC-01 | A versioned, portable recovery manifest. Export, import, validation. | L requirement; format P (ADR-0009) |
+| FR-SEC-04 | Two hashes: `plaintext_hash` and `payload_hash`. | Approved (AQ-01, ADR-0007) |
+| FR-REC-01 | A versioned, portable recovery manifest. Export, import, validation. A minimal version ships in Phase 04, independent of Telegram. | L requirement; Phase 04 approved (AQ-08); format P (ADR-0009) |
 | FR-REC-02 | Recovery on a fresh install, with explicit statements of what cannot be recovered. | L |
 | FR-REC-03 | Integrity verification with visible failures. | L |
 | FR-REC-04 | Telegram is never presented as a guaranteed permanent backup. | L |
@@ -117,7 +120,7 @@ Out of scope: web app, OS virtual drives, FUSE, File Provider, DocumentsProvider
 | AS-01 | A private channel owned by the user is acceptable as a storage container under Telegram policy. | Compliance gate |
 | AS-02 | TDLib can resume an interrupted upload after a process restart. | Spike S-04 |
 | AS-03 | `searchChatMessages` over captions can find a PCS marker in a private channel reliably enough for reconciliation. | Spike S-04 |
-| AS-04 | SQLCipher builds on Windows and Android with FTS5 and acceptable overhead. | Spike S-05 |
+| AS-04 | SQLCipher builds on Windows and Android with FTS5 and acceptable overhead. Windows needs OpenSSL, absent now (S-05a evidence). | Spike S-05b |
 | AS-05 | flutter_rust_bridge works with Flutter 3.47.2 on Windows and Android with a core that outlives the UI. | Spike S-02 |
 
 ## 6. Traceability

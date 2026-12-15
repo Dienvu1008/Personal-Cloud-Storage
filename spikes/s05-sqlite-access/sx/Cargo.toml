@@ -1,0 +1,9 @@
+[package]
+name = "spike-sx"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+sqlx = { version = "=0.9.1", default-features = false, features = ["runtime-tokio", "tls-none", "sqlite", "migrate"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+[profile.release]
+opt-level = 3

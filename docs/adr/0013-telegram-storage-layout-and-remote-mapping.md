@@ -1,6 +1,6 @@
 # ADR-0013: Telegram storage layout and remote mapping
 
-Status: Proposed (AQ-02, AQ-10). Applies only if gate G-2 passes.
+Status: Proposed. AQ-02 approved (Telegram identifiers move into an adapter table) and AQ-10 approved (local previews). Applies only if gate G-2 passes. Requirement from you: all provider-specific identifiers stay outside the domain model.
 Locked decisions touched: LD-05 (no topics per folder), P-01, INV-01, INV-24 (proposed), spec §9
 
 ## Context
@@ -54,7 +54,7 @@ One message per storage object, sent as a **document** (not as photo or video, s
 - After a verified download, the file is moved into the PCS cache and removed from TDLib's store.
 
 ### Previews
-Encrypted objects have no remote previews. Telegram-generated thumbnails are used only for unencrypted objects, and only if S-04 shows they are reliably available. Local previews are the default (AQ-10).
+Encrypted objects have no remote previews. Previews are generated locally after decryption, with the temp-file, cache and leakage rules in ADR-0017 (AQ-10 approved). Telegram-generated thumbnails are used only for unencrypted objects, and only if S-04 shows they are reliably available.
 
 ## Alternatives considered
 | Option | Verdict |

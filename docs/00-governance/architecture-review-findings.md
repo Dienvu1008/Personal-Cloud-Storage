@@ -8,8 +8,8 @@ An independent review of the specification (Step 2). Each finding says whether i
 |---|---|---|---|---|
 | F-01 | `StorageObject` contains `remote_chat_id`, `remote_message_id`, `remote_file_id`. These are Telegram concepts inside a domain entity. This conflicts with P-01, INV-01 and rule 3. | Spec §7 vs §2, §20, §21 | Opaque `provider_locator` in the domain. Telegram fields live in an adapter-owned table. ADR-0013 | AQ-02 |
 | F-02 | `content_hash` is ambiguous once encryption exists. It could be the plaintext hash or the ciphertext hash. | Spec §7 vs §15 | `plaintext_hash` and `payload_hash`. ADR-0007 | AQ-01 |
-| F-03 | `FileAsset` has no folder membership field. | Spec §7 | `folder_id` on `FileAsset`. ADR-0014 | AQ-04 |
-| F-04 | The spec requires "logical reference" and "physical content" copies. INV-03 and the `StorageObject.asset_id` foreign key make a storage object belong to one asset, so a reference copy has no obvious representation. | Spec §10, §20 | A logical reference is an `asset_alias` row. A physical copy is a new `FileAsset` with new `StorageObject`s. ADR-0014 | AQ-04 |
+| F-03 | `FileAsset` has no folder membership field. | Spec §7 | **Resolved by your decision:** `FileEntry` catalog nodes, not `folder_id` on the asset. ADR-0014 | AQ-04 (approved, modified) |
+| F-04 | The spec requires "logical reference" and "physical content" copies. INV-03 and the `StorageObject.asset_id` foreign key make a storage object belong to one asset, so a reference copy has no obvious representation. | Spec §10, §20 | **Resolved:** a logical reference is a new `FileEntry` for the same asset. A physical copy is a new `FileAsset` with new `StorageObject`s and an entry. ADR-0014 | AQ-04 (approved, modified) |
 | F-05 | `owner_id`, `account_id` and the `accounts` table are referenced but never defined. | Spec §7, §11 | `Owner` (local profile) and `Account` (provider identity). ADR-0014 | AQ-03 |
 | F-06 | `Collection` and `Tag` have no fields. There is no conflict-state model, although the spec requires explicit conflict states. | Spec §7, §16 | Defined in data-model.md. `conflicts` table added. ADR-0014 | Part of AQ-03/04 |
 | F-07 | The transfer state diagram lists `RETRY` as a state. It has no pause, suspend, cancel-in-progress, or unknown-outcome state. Crash recovery and mobile suspension cannot be expressed. | Spec §13 | Full machine in ADR-0011 | AQ-06 |
@@ -20,6 +20,10 @@ An independent review of the specification (Step 2). Each finding says whether i
 | F-12 | TDLib keeps its own database and file cache. This creates a second cache next to the PCS L3 cache, and a second encrypted store with its own key. The spec treats TDLib storage only as something to "protect". | Spec §9, §14, §15 | TDLib is a transport. Downloads are verified, moved into the PCS cache, then deleted from TDLib. TDLib's database key is held in the OS keystore. ADR-0004 | No |
 | F-13 | Encrypted uploads need a ciphertext file on disk, because TDLib uploads from a path. That temporarily doubles the disk use for large files. | Spec §8, §13 | Measure in spike S-04. `inputFileGenerated` is an alternative to evaluate. ADR-0004 | No |
 | F-14 | The spec lists five platforms in the MVP scope but gives no validation order. The owner has now supplied one (LD-08). | Spec §3 | ADR-0015 | No (locked) |
+| F-15 | An `api_id` can only be registered by logging in with a real Telegram phone number. That number receives official notices. | `obtaining_api_id` | Decide the registering identity. telegram-test-credentials.md | Yes |
+| F-16 | No verified official route for binding API policy questions was found. | telegram-correspondence | Treat support answers as non-binding. | Yes |
+| F-17 | `sqlx-sqlite` has no SQLCipher or backup support and caps `libsqlite3-sys` below 0.41. `rusqlite` and `sqlx` cannot coexist. | S-05a evidence | ADR-0005 comparison. No choice made. | Yes (AQ-05) |
+| F-18 | Decrypted plaintext for previews creates a second exposure surface after encryption. | ADR-0017 | Temp registry, encrypted caches, cleanup. | Approved direction (AQ-10) |
 
 ## B. Critical architectural risks
 

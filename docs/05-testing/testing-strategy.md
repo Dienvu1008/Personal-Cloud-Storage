@@ -89,7 +89,7 @@ Benchmarks run on release builds, report hardware and versions, and compare agai
 
 ## 7. Recovery tests (INV-15)
 
-1. Build a catalog with folders, tags, collections, aliases, encrypted and unencrypted objects.
+1. Build a catalog with folders, assets with several entries (logical references), tags, collections, encrypted and unencrypted objects. Run it with the `telegram` feature **off** (INV-29): recovery must work with Telegram unavailable.
 2. Export a manifest.
 3. Delete the database and the cache. Keep a Local Disk provider tree and a fake remote.
 4. Restore into a fresh install directory.
@@ -102,6 +102,18 @@ Benchmarks run on release builds, report hardware and versions, and compare agai
 - Excluded from default CI. Run by hand or by a scheduled job with credentials from a secret store.
 - Use a mock TDLib JSON server for CI to test the adapter's request/response handling and error mapping (rate limit, expired reference, auth required) with recorded fixtures.
 - Never use a real personal account for automated tests.
+
+## 8a. Validation levels (ADR-0015)
+Reports never merge CI results and real-device results. Levels: V0 not validated, V1 CI build, V2 CI test (host, emulator, simulator), V3 real device or real OS session, V4 release channel. A platform at V1 or V2 is not reported as "supported". OS-lifecycle behavior (background execution, keystore, permissions, power) needs V3. **iOS TDLib background behavior is tested separately on a physical iPhone** (ADR-0011 tests iOS-1 to iOS-7). It is not inferred from simulators, from CI, or from URLSession background-session behavior, which is not assumed to apply to MTProto transfers.
+
+## 8b. New test areas from approved decisions
+| Area | Tests |
+|---|---|
+| `FileEntry` (AQ-04) | Property tests: rename, move, logical reference, trash, restore, purge never change the set of storage objects. Sibling-name uniqueness across entries and folders. Delete scope tests for the four scopes. |
+| Transfer dimensions (AQ-06) | Per-dimension transition tables. Guards G-1 to G-8. Model-based random events with the validity predicate checked after every step. Upload with `IN_FLIGHT` cannot be retried before reconciliation. |
+| Recovery readiness (AQ-09) | `recovery_state` transitions including crash between `KEY_GENERATED` and `CONFIRMED`. No encrypted upload unless `CONFIRMED`. Policy for one provider does not affect another. Retype confirmation rejects wrong groups. |
+| Previews and temp files (AQ-10) | Canary-string scan of the data directory after open, preview, crash and startup cleanup. Encrypted cache entries unreadable without the key. Log canary test. |
+| Manifest independence (AQ-08) | Full export, verify and restore suite with the `telegram` feature off. |
 
 ## 9. CI plan (ADR-0015)
 

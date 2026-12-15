@@ -1,6 +1,6 @@
 # Data Model
 
-Status: proposed. It refines spec §7 and §11. Every deviation from the spec is marked **Δ** and is tied to an approval question (AQ) in the [decision register](../00-governance/decision-register.md).
+Status: updated after your review. Approved items: AQ-01 (two hashes), AQ-02 (Telegram identifiers outside the domain), AQ-03 (Owner and Account), AQ-04 as modified (`FileEntry`), AQ-06 (separated transfer state dimensions), AQ-07 (encryption and hash columns in Phase 01). Every deviation from the spec is marked **Δ**. Items still proposed are marked **(proposed)**.
 
 ## 1. Conventions
 
@@ -17,8 +17,8 @@ Status: proposed. It refines spec §7 and §11. Every deviation from the spec is
 Owner 1───* Account 1───* StorageProvider
   │
   ├──* Folder (tree via parent_folder_id)
-  │       ├──* FileAsset ──* StorageObject ──1 StorageProvider
-  │       └──* AssetAlias ──1 FileAsset
+  │       └──* FileEntry ──1 FileAsset ──* StorageObject ──1 StorageProvider
+  │            (catalog location)  (content identity)  (physical copy)
   ├──* Collection *───* FileAsset   (collection_items)
   ├──* Tag        *───* FileAsset   (file_tags)
   └──* Conflict ─→ FileAsset / StorageObject
@@ -30,8 +30,8 @@ StorageProvider 1──1 ProviderState (sync cursors, remote events)  [adapter-o
 
 ## 3. Entities
 
-### 3.1 Owner (Δ new, AQ-03)
-The local profile that owns data. The MVP has exactly one.
+### 3.1 Owner (Δ new, AQ-03 approved)
+The local profile that owns PCS catalog data. The MVP has exactly one. Ownership does not depend on any provider account. Lifecycle is in ADR-0014.
 
 | Field | Type | Notes |
 |---|---|---|
@@ -39,8 +39,8 @@ The local profile that owns data. The MVP has exactly one.
 | display_name | text | |
 | created_at, updated_at, revision | | |
 
-### 3.2 Account (Δ AQ-03)
-An identity at a provider, for example a Telegram user. It stores no credentials.
+### 3.2 Account (Δ AQ-03 approved)
+An identity at a provider, for example a Telegram user. It stores no credentials. Removing an account disables its providers and turns their storage objects to `UNKNOWN`. It never deletes catalog data (ADR-0014 §4).
 
 | Field | Type | Notes |
 |---|---|---|
@@ -65,6 +65,7 @@ Unique: (`provider_type`, `external_ref`, `owner_id`).
 | display_name | text | |
 | connection_status | enum | `CONNECTED`, `CONNECTING`, `AUTH_REQUIRED`, `OFFLINE`, `ERROR`, `DISABLED` |
 | capabilities_json | text | Snapshot with `captured_at`. Refreshed at runtime. Never trusted without a refresh for limits. |
+| encryption_policy | enum | `OFF` (default), `ON_FOR_NEW_UPLOADS`, `PER_UPLOAD_PROMPT`. Per provider. Never retroactive (ADR-0010). |
 | configuration_ref | text | Handle to non-secret config blob (for example the chosen channel id lives in the adapter table) |
 | created_at, updated_at, revision | | |
 
@@ -80,15 +81,15 @@ Unique: (`provider_type`, `external_ref`, `owner_id`).
 
 Constraints: unique (`parent_folder_id`, `name_normalized`) among rows with `deleted_at IS NULL`. No cycles, enforced in the domain and re-checked by an integrity scan. A move is a single-row update (INV-05). Moving a folder under its own descendant is rejected.
 
-### 3.5 FileAsset (Δ F-02, F-03)
+### 3.5 FileAsset (Δ F-02, AQ-01, AQ-04)
+Content identity only. **No folder and no display name.** Folder membership and display names live on FileEntry (§3.6).
 
 | Field | Type | Notes |
 |---|---|---|
 | asset_id | UUID | Immutable (INV-02) |
 | owner_id | UUID | |
-| folder_id | UUID → Folder | **Δ** primary placement (AQ-04) |
-| name, name_normalized | text | |
-| extension | text | Derived from name, stored for search |
+| original_name | text | Name captured at import. Informational. Default provider filename in unencrypted mode. Not a display name. |
+| extension | text | Derived from `original_name`, stored for search |
 | mime_type | text | |
 | size_bytes | integer | Plaintext size |
 | plaintext_hash | BLOB(32) nullable | **Δ** replaces `content_hash`. SHA-256 of original bytes. NULL until computed. |
@@ -101,19 +102,25 @@ Constraints: unique (`parent_folder_id`, `name_normalized`) among rows with `del
 | revision | integer | Metadata revision (sync-readiness) |
 | status | enum | `ACTIVE`, `TRASHED`, `PURGED` (tombstone), `IMPORTING` |
 
-Derived (not stored, computed by view): **logical availability** and **storage availability** (§6).
+Lifecycle: `ACTIVE` while at least one live `FileEntry` references it. `TRASHED` when its last live entry is trashed. `PURGED` (tombstone) after the last entry is purged with a scope that includes the asset. Derived values (not stored): **logical availability** and **storage availability** (§6).
 
-### 3.6 AssetAlias (Δ new, AQ-04)
-A logical reference to an existing asset in another folder. No new content, no new storage objects.
+### 3.6 FileEntry (Δ new, AQ-04 as modified)
+A named node in the virtual filesystem that references one `FileAsset`. **Several entries may reference the same asset.** This gives logical references, a favorites view and multiple folder locations with no duplicated content.
 
-| Field | Type |
-|---|---|
-| alias_id, asset_id → FileAsset, folder_id → Folder, name, name_normalized, created_at, updated_at, deleted_at, revision | |
+| Field | Type | Notes |
+|---|---|---|
+| entry_id | UUID | |
+| owner_id | UUID → Owner | |
+| asset_id | UUID → FileAsset | |
+| parent_folder_id | UUID → Folder | |
+| name, name_normalized | text | Display name at this location |
+| entry_kind | enum | `PRIMARY` (created at import), `REFERENCE` (logical reference). Informational. |
+| status | enum | `ACTIVE`, `TRASHED`, `PURGED` (tombstone) |
+| created_at, updated_at, deleted_at, purge_after, revision | | |
 
-Deleting an alias never touches the asset. Deleting an asset moves its aliases to a "broken" state shown in the UI, and requires confirmation that lists them.
+Constraints: (`parent_folder_id`, `name_normalized`) unique among live entries and sub-folders together (domain rule, checked by the integrity scan). `StorageObject` has **no** reference to `FileEntry` or `Folder`.
 
-A **physical content copy** is not an alias. It creates a new `FileAsset` and new `StorageObject`s, with its own upload or provider-side copy.
-
+Operations: rename and move update the entry only. A **logical reference** adds an entry for the same asset. A **physical content copy** creates a new `FileAsset`, new `StorageObject`s and a new entry. Delete scopes: `REMOVE_ENTRY`, `REMOVE_ASSET_FROM_CATALOG`, `REMOVE_STORAGE_OBJECT`, `REMOVE_ALL_REPLICAS` (ADR-0014).
 ### 3.7 StorageObject (Δ F-01, F-02)
 
 | Field | Type | Notes |
@@ -197,28 +204,35 @@ Kinds:
 
 Conflict resolution that removes data requires a `DeletePlan` and the last-copy check (INV-11).
 
-### 3.11 TransferJob (refines spec)
+### 3.11 TransferJob (refines spec, AQ-06 approved)
+State is stored as separate columns for separate questions (ADR-0011), not as one enum.
 
 | Field | Type | Notes |
 |---|---|---|
 | job_id | UUID | |
-| asset_id | UUID | |
-| asset_version | integer | |
+| asset_id, asset_version | UUID, integer | |
 | operation | enum | `UPLOAD`, `DOWNLOAD`, `COPY_BETWEEN_PROVIDERS`, `VERIFY`, `DELETE_REMOTE` |
 | source_object_id | UUID nullable | |
 | destination_provider_id | UUID nullable | |
 | target_object_id | UUID nullable | The `PENDING` storage object created before the call |
-| idempotency_key | text | Hash of (operation, asset_id, asset_version, destination or source object). Unique among active jobs. |
-| status | enum | `QUEUED`, `PREPARING`, `TRANSFERRING`, `VERIFYING`, `COMPLETED`, `PAUSED`, `SUSPENDED`, `OUTCOME_UNKNOWN`, `FAILED_RETRYABLE`, `FAILED_PERMANENT`, `CANCELLING`, `CANCELLED` |
-| priority | integer | |
-| progress_bytes, total_bytes | integer | |
+| idempotency_key | text | Unique among `ACTIVE` jobs |
+| retry_of | UUID nullable | Previous failed job, for user retries |
+| **lifecycle** | enum | `ACTIVE`, `COMPLETED`, `FAILED`, `CANCELLED` |
+| **phase** | enum | `QUEUED`, `PREPARING`, `TRANSFERRING`, `VERIFYING` |
+| **execution_state** | enum | `RUNNABLE`, `RUNNING`, `PAUSED`, `SUSPENDED`, `CANCELLING` |
+| suspend_reasons | bitset | `APP_BACKGROUNDED`, `NETWORK_LOST`, `NETWORK_POLICY`, `AUTH_REQUIRED`, `OS_TIME_LIMIT`, `POWER_SAVE`, `STORAGE_UNAVAILABLE`, `PROVIDER_DISABLED` |
+| **failure_class** | enum | `NONE`, `RETRYABLE`, `RATE_LIMITED`, `PERMANENT`, `EXHAUSTED` |
+| error_code | text nullable | |
 | attempt, max_attempts | integer | |
-| next_attempt_at | nullable | Backoff with jitter |
+| next_attempt_at | nullable | Backoff with jitter. Not earlier than a rate-limit wait. |
+| **remote_outcome** | enum | `NOT_STARTED`, `IN_FLIGHT`, `CONFIRMED_PRESENT`, `CONFIRMED_ABSENT`, `DUPLICATE_FOUND` |
+| **reconciliation** | enum | `NONE`, `REQUIRED`, `RUNNING`, `DONE` |
+| priority, progress_bytes, total_bytes | integer | Progress is persisted at a bounded rate |
 | lease_id, lease_expires_at | nullable | Worker lease for crash detection |
-| error_code, error_class | nullable | |
 | temp_paths_json | text | Files to clean up |
 | created_at, updated_at | | |
 
+Append-only `transfer_events(job_id, seq, event, from_state_json, to_state_json, at)` records every transition. Invalid combinations are rejected by the domain validity predicate and by `CHECK` constraints where expressible, for example `reconciliation = 'REQUIRED'` whenever `remote_outcome = 'IN_FLIGHT'` and lifecycle is `ACTIVE`.
 ### 3.12 CacheEntry
 
 | Field | Type |
@@ -235,7 +249,8 @@ Conflict resolution that removes data requires a `DeletePlan` and the last-copy 
 | `remote_events` | Provider events recorded before being applied, with `applied_at` and a dedupe key |
 | `recovery_manifests` | Record of manifests exported or imported: id, generation, location type, digest, created_at, status |
 | `audit_events` | Append-only record of destructive and security-relevant actions: actor, action, target, scope, confirmation, result |
-| `key_bundle_meta` | Non-secret key metadata: `key_id`, KDF parameters, slot types, created_at (no key material) |
+| `key_bundle_meta` | Non-secret key metadata: `key_id`, KDF parameters, slot types, created_at, `recovery_state` (`NOT_CONFIGURED`, `KEY_GENERATED`, `CONFIRMED`, `NEEDS_ATTENTION`), `confirmed_at`, `last_verified_at`, key-check value (no key material). Exists from Phase 01 (AQ-07). |
+| `temp_files` | Registered temporary plaintext files (path, purpose, created_at, owner) so crashes leave a record (ADR-0017) |
 | `schema_migrations` | Applied migrations with checksums |
 | `asset_search` | FTS5 virtual table over `name`, `extension`, tag names |
 
@@ -243,7 +258,8 @@ Conflict resolution that removes data requires a `DeletePlan` and the last-copy 
 
 | Purpose | Index |
 |---|---|
-| Folder listing with keyset pagination | `file_assets(folder_id, status, name_normalized, asset_id)` |
+| Folder listing with keyset pagination | `file_entries(parent_folder_id, status, name_normalized, entry_id)` |
+| Entries per asset | `file_entries(asset_id, status)` |
 | Search by hash | `file_assets(plaintext_hash)` |
 | Objects per asset | `storage_objects(asset_id, state)` |
 | Objects per provider | `storage_objects(provider_id, state)` |
@@ -256,10 +272,12 @@ Conflict resolution that removes data requires a `DeletePlan` and the last-copy 
 
 | Machine | States | Details |
 |---|---|---|
-| Transfer job | see §3.11 | ADR-0011 |
+| Transfer job | five separate dimensions, see §3.11 | ADR-0011 |
 | Storage object | `PENDING → PRESENT → MISSING/UNKNOWN → DELETING → DELETED` | `PENDING → PRESENT` only on provider success. `UNKNOWN → PRESENT/MISSING` only through reconcile. |
 | Verification | `UNVERIFIED → VERIFIED_SIZE → VERIFIED_HASH`, any → `FAILED` | INV-22 |
-| Asset | `IMPORTING → ACTIVE ↔ TRASHED → PURGED` | `PURGED` leaves a tombstone |
+| Asset | `IMPORTING → ACTIVE ↔ TRASHED → PURGED` | `ACTIVE` while any live entry exists. `PURGED` leaves a tombstone |
+| Entry | `ACTIVE ↔ TRASHED → PURGED` | Per location |
+| Recovery readiness | `NOT_CONFIGURED → KEY_GENERATED → CONFIRMED ↔ NEEDS_ATTENTION` | ADR-0010 |
 | Conflict | `OPEN → RESOLVED / DISMISSED` | |
 | Provider connection | `CONNECTING → CONNECTED ↔ OFFLINE`, `AUTH_REQUIRED`, `ERROR`, `DISABLED` | |
 

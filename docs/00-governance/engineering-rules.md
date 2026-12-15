@@ -1,5 +1,7 @@
 # Engineering Rules
 
+Reminder of constraints you set in your Step 2 review: no production features and no change to the approved architecture baseline during review; no microservices; provider-specific identifiers stay outside the domain; never silently delete the last known valid copy; reconcile every uncertain upload outcome before retrying.
+
 Rules 1..15 are **locked** (spec §21). Rules 16..30 are **proposed**.
 
 ## Locked rules

@@ -42,47 +42,16 @@ My first report said Ninja, LLVM and the Android SDK were missing. That was wron
 | 01+ | Test tooling (`cargo-nextest`, `gitleaks`) |
 | 08 | Code signing certificates (Windows), Play Console, Apple developer account (iOS, macOS) |
 
-## 3. Install plan (awaiting your approval)
+## 3. Install plan
 
-Items are split by necessity. Each lists the exact command, version, install scope and rollback. All commands are PowerShell.
+**Superseded by the detailed review table: [install-review-I01-I06.md](install-review-I01-I06.md).** Nothing is installed. AQ-11 is not approved yet. The table gives exact packages, versions, purpose, disk needs, commands, environment changes and rollback for I-01 to I-06, and separates required from optional items.
 
-### 3.1 Required for Phase 00 (recommended approval set)
-
-| # | Item | Version | Command | Scope | Rollback |
-|---|---|---|---|---|---|
-| I-01 | Environment variables | – | `[Environment]::SetEnvironmentVariable('ANDROID_HOME','C:\Users\Dienv\AppData\Local\Android\sdk','User')` and `[Environment]::SetEnvironmentVariable('ANDROID_NDK_HOME','C:\Users\Dienv\AppData\Local\Android\sdk\ndk\28.2.13676358','User')` | User env | Remove the variables |
-| I-02 | PATH additions (user) | – | Append `...\sdk\platform-tools` and the VS Ninja directory to the user `Path`. Done by a small script that shows the old value first. | User env | Restore the saved old value |
-| I-03 | vcpkg | Pin to a baseline commit chosen at install time | `git clone https://github.com/microsoft/vcpkg.git C:\dev\vcpkg; cd C:\dev\vcpkg; git checkout <baseline-sha>; .\bootstrap-vcpkg.bat -disableMetrics` | `C:\dev\vcpkg` only | Delete the directory |
-| I-04 | TDLib build dependencies | Versions come from the vcpkg baseline | `C:\dev\vcpkg\vcpkg.exe install gperf:x64-windows openssl:x64-windows zlib:x64-windows` (triplet choice, static vs dynamic, decided in S-03) | Inside vcpkg | `vcpkg remove` |
-| I-05 | TDLib source | Latest `master` commit whose `CMakeLists.txt` says 1.8.72. SHA recorded in `/native/tdlib/VERSION`. | `git clone https://github.com/tdlib/td.git C:\dev\td; git -C C:\dev\td checkout <sha>` | Outside the repo | Delete the directory |
-| I-06 | Rust target (Android armv7) | – | `rustup target add armv7-linux-androideabi` | rustup | `rustup target remove` |
-
-I-03 to I-05 are cloned outside the project workspace and are not committed. The pinned SHAs and checksums are committed.
-
-### 3.2 Recommended for Phase 01 (not needed yet)
-
-| # | Item | Version | Command |
-|---|---|---|---|
-| I-10 | cargo-nextest | 0.9.154 | `cargo install cargo-nextest --locked --version 0.9.154` |
-| I-11 | Gitleaks | 8.30.1 | `winget install --id Gitleaks.Gitleaks --version 8.30.1 --exact` |
-| I-12 | `rust-toolchain.toml` | 1.98.0 | Committed file, no install (toolchain already present) |
-
-### 3.3 Conditional (only if the ADR outcome requires it)
-
-| # | Item | Version | Condition | Command |
-|---|---|---|---|---|
-| I-20 | Strawberry Perl | 5.42.3.1 | SQLCipher with vendored OpenSSL, or building OpenSSL from source | `winget install --id StrawberryPerl.StrawberryPerl --version 5.42.3.1 --exact` |
-| I-21 | NASM | [UNVERIFIED] | Same as I-20, if OpenSSL assembly is wanted | Decide in S-05 |
-| I-22 | Android emulator and image | Package id from `sdkmanager --list` [UNVERIFIED] | If no physical Android device is available and virtualization (WHPX/Hyper-V) is enabled | `sdkmanager "emulator" "system-images;android-36;google_apis;x86_64"` (id to confirm) |
-| I-23 | WSL2 with Ubuntu | – | Only if CI is not used for Android TDLib and OpenSSL builds | `wsl --install -d Ubuntu` (needs reboot) |
-
-### 3.4 Not installed on this machine, by design
-
-| Platform | How it is validated (LD-08, ADR-0015) |
-|---|---|
-| Linux | GitHub Actions `ubuntu` runner. Optionally WSL2. |
-| macOS | GitHub Actions `macos` runner. Needs Xcode, so no local build. |
-| iOS | GitHub Actions `macos` runner for build. A physical device or TestFlight for runtime tests. Needs an Apple developer account. |
+Changes since the first plan, found during this review:
+- I-01 and I-02 (permanent environment changes) are not needed. The Android spikes built with process-scoped variables.
+- Install location moves from `C:\dev` to `D:\dev` (D: has 119.6 GB free, C: has 61.1 GB).
+- vcpkg is pinned to tag `2026.10.16` and fetches its own Perl and NASM for the OpenSSL port, so a global Perl install is dropped from the plan.
+- I-06 (armv7 Rust target) is optional and would modify an existing toolchain, so it is not recommended now.
+- The conditional items (Perl, NASM, emulator, WSL) are out of the current approval scope.
 
 ## 4. Native build dependency matrix
 
@@ -95,7 +64,7 @@ I-03 to I-05 are cloned outside the project workspace and are not committed. The
 | FRB bridge | LLVM (libclang) for codegen only. Compile uses the Rust toolchain. | `cargo-ndk` | cargo | cargo | cargo + Xcode |
 | Flutter embedder | VS C++ workload | Gradle, JDK 21 | clang, GTK dev packages | Xcode | Xcode |
 
-## 5. Telegram credentials (for later, not now)
+## 5. Telegram credentials (for later, not now; full procedure in [telegram-test-credentials.md](../04-security/telegram-test-credentials.md))
 
 You approved proceeding without credentials. When the Phase 00 authentication spike starts, these steps apply (from `core.telegram.org/api/obtaining_api_id`):
 
@@ -108,6 +77,6 @@ You approved proceeding without credentials. When the Phase 00 authentication sp
 
 An `api_hash` embedded in a distributed client is extractable. Treat it as an application identifier, not a secret that protects users. User sessions, TDLib databases and the TDLib database key are the real secrets.
 
-## 6. Approval requested
+## 6. Approval status
 
-Please reply with the item IDs you approve (for example "I-01 to I-06"), or "none yet".
+AQ-11 is **not approved**. See [install-review-I01-I06.md](install-review-I01-I06.md).

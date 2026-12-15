@@ -1,6 +1,6 @@
 # ADR-0006: SQLite at-rest protection (comparison, not locked)
 
-Status: Proposed. **The choice is not locked.** Per your instruction, the comparison is documented first.
+Status: Proposed. **The choice is not locked.** You confirmed: keep this ADR Proposed and run the S-05 spike before choosing SQLCipher Community Edition or another approach. S-05a (no-install part) is done, see below. S-05b needs the approved installs.
 Locked decisions touched: LD-11 (SQLite), spec §15 (protect local data), INV-14, INV-20
 
 ## Context
@@ -33,7 +33,7 @@ Threat focus: T-01 (offline access to a stolen or copied device or backup), T-02
 - **D** is attractive technically but its Rust integration is unproven here.
 - **E** adds support and a commercial license but costs money, and does not change the technical picture.
 
-## Leaning (not a decision)
+## Leaning (not a decision, and not approved)
 
 **A on top of B**, with a random 256-bit database key held in the OS keystore, passed as a raw key (`PRAGMA key = "x'<64 hex>'"`) so no password KDF cost is paid on open, and no field-level encryption in the MVP. **Fallback**: B only, with the residual risk written into the security documentation, if S-05 shows unacceptable build complexity or overhead on Android.
 
@@ -44,6 +44,25 @@ This leaning is not approved. It becomes a decision after:
 ## Consequences by choice
 - If A: The backup API and manifests still work. Debugging needs the key. Database export files are encrypted. A licenses screen is required (it is also needed for other dependencies). Key loss means catalog loss, but the manifest (ADR-0009) and the recovery key (ADR-0010) cover that.
 - If B: Document that the catalog is as protected as the OS disk. Offer an optional "encrypted catalog export" through the manifest.
+
+## S-05a result (done, no installation needed)
+Evidence: [S-05a results](../evidence/step3/s05a-sqlite-access-results.md).
+- Both `rusqlite` and `sqlx` build for Windows and Android arm64 with plain bundled SQLite and FTS5.
+- SQLCipher builds fail on this machine for one reason: no OpenSSL development files (`OPENSSL_DIR`), and no native Perl for the vendored route. The failure is identical for both libraries.
+- That blocker is solved by the OpenSSL package from vcpkg (item I-04), which is not yet approved.
+
+## Evaluation criteria for S-05b (what the spike must report before the choice)
+| Criterion | What is measured or checked |
+|---|---|
+| Build compatibility | Windows MSVC and Android (arm64-v8a, x86_64) builds of SQLCipher with the chosen access library. OpenSSL source (vcpkg, vendored). Build steps that CI must reproduce. Linux, macOS and iOS are checked in CI later (CommonCrypto on Apple [UNVERIFIED]). |
+| Performance | The S-05a benchmark repeated with SQLCipher at 10K, 100K and 500K rows: open, keyset page, FTS5, bulk insert, `integrity_check`. Overhead relative to plain SQLite. Memory. |
+| Maintenance | SQLCipher release cadence, security advisory history, how it tracks upstream SQLite versions, who maintains the Rust bindings. |
+| Licensing | SQLCipher Community Edition BSD-style terms and attribution text, OpenSSL license, trademark rule on the name. Commercial Edition terms if considered. A third-party notices screen is required. |
+| Database migration | (1) Plain to encrypted conversion for a user who enables protection later (`sqlcipher_export` or a copy through the manifest). (2) Encrypted to encrypted when SQLCipher changes its default KDF settings or page size between major versions (`cipher_migrate` and compatibility settings). (3) Our own schema migrations on an encrypted database, including the backup-before-migrate step. |
+| Backup | Online backup of an encrypted database stays encrypted with the same key. Restore on another device with the same key. Behavior of `VACUUM INTO` on an encrypted database [UNVERIFIED]. Backups must not silently produce plaintext copies. |
+| Recovery | What happens on wrong key, lost keystore entry, corrupted header or partial page failure. Whether the manifest can rebuild a catalog without the database key (it must, ADR-0009). Key rotation (`PRAGMA rekey`) cost at 100K and 500K rows. Behavior if the OS keystore entry is lost while the database file is intact. |
+| Operations | Debug and support story without a `sqlite3` CLI that has the key. Crash safety with WAL and encryption. FTS5 availability and index encryption. |
+| Fallback | The fallback in this ADR (OS-level only) with its documented residual risk, so the choice is never forced. |
 
 ## Validation
 S-05 benchmark plan:

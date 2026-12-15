@@ -1,6 +1,6 @@
 # ADR-0009: Versioned recovery manifest
 
-Status: Proposed
+Status: Proposed. AQ-08 approved: a minimal, versioned export moves to Phase 04. It must be independently testable and must not depend on Telegram being available.
 Locked decisions touched: P-07, INV-15, INV-25 (proposed), spec §5 (Metadata recovery), §14
 
 ## Context
@@ -26,7 +26,7 @@ Offset  Content
 Encrypted manifests use the same segmented AES-256-GCM scheme as file payloads (security-model §5), keyed by a **manifest key** derived from the master key with HKDF (`info = "pcs-manifest-v1"`). A plaintext manifest requires an explicit user action and shows a warning.
 
 ### Records (JSON Lines, one object per line, in this order)
-`header`, `owner`, `account`, `provider`, `folder`, `asset`, `alias`, `storage_object`, `collection`, `collection_item`, `tag`, `file_tag`, `conflict` (open only), `key_bundle_meta`, `tombstone`, `footer`.
+`header`, `owner`, `account`, `provider`, `folder`, `asset`, `entry`, `storage_object`, `collection`, `collection_item`, `tag`, `file_tag`, `conflict` (open only), `key_bundle_meta`, `tombstone`, `footer`.
 
 `header` record fields: `schema_version`, `manifest_id`, `generation` (monotonic per catalog), `previous_manifest_id`, `created_at`, `created_by_device_id`, `app_version`, `core_schema_version`, `entity_counts`.
 
@@ -35,13 +35,19 @@ Encrypted manifests use the same segmented AES-256-GCM scheme as file payloads (
 Example `asset` record:
 
 ```json
-{"t":"asset","asset_id":"0190f2a4-...","owner_id":"...","folder_id":"...","name":"Contract.docx",
+{"t":"asset","asset_id":"0190f2a4-...","owner_id":"...","original_name":"Contract.docx",
  "mime":"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
  "size":183422,"plaintext_hash":"9f86d0...","hash_algo":"SHA256","version":3,"revision":7,
  "created_at":"2026-01-02T10:00:00Z","updated_at":"2026-02-03T08:30:00Z","status":"ACTIVE"}
 ```
 
-Example `storage_object` record:
+Example `entry` record (catalog location, name and folder live here):
+
+```json
+{"t":"entry","entry_id":"...","asset_id":"0190f2a4-...","parent_folder_id":"...","name":"Contract.docx","entry_kind":"PRIMARY","status":"ACTIVE","revision":2}
+```
+
+Example `storage_object` record (no folder, no entry):
 
 ```json
 {"t":"storage_object","storage_object_id":"...","asset_id":"...","asset_version":3,"provider_id":"...",
@@ -65,7 +71,7 @@ The manifest includes **provider references** (opaque locators plus provider typ
 3. Decompressed size and record count are below configured caps (to stop decompression bombs). Caps scale with the declared `entity_counts` but have an absolute maximum.
 4. Footer counts equal header counts and actual counts. `body_sha256` matches.
 5. IDs are valid UUIDs, unique within their type.
-6. Referential integrity: every `folder.parent_folder_id`, `asset.folder_id`, `alias.asset_id`, `storage_object.asset_id`, `collection_item.*`, `file_tag.*` and `provider_id` resolves. The folder graph has no cycles and a single root per owner.
+6. Referential integrity: every `folder.parent_folder_id`, `entry.folder_id`, `entry.asset_id`, `storage_object.asset_id`, `collection_item.*`, `file_tag.*` and `provider_id` resolves. The folder graph has no cycles and a single root per owner.
 7. Hashes are 64 lowercase hex characters (SHA-256). Sizes are non-negative integers. Timestamps are valid RFC 3339 UTC.
 8. Names are valid Unicode, have no path separators or control characters, and are NFC normalized (or are normalized on import with a warning).
 9. Enum values are known (unknown values are errors for state fields, warnings for informational fields).
@@ -96,6 +102,14 @@ The manifest includes **provider references** (opaque locators plus provider typ
 | Objects without markers (foreign files in the channel) | Offered as "foreign" assets for import, never adopted automatically. |
 
 Data lost since the last export is lost for metadata (the manifest is a snapshot). The documentation states the recovery point objective in terms of the export schedule.
+
+## Phase 04 minimal scope (AQ-08)
+Phase 04 delivers only:
+1. Local, plaintext-or-encrypted export and a **verify-only** import (dry-run report). Encrypted export needs the key bundle, which exists only after Phase 07, so Phase 04 ships **plaintext export with an explicit warning**, plus the container and header fields that Phase 07 will use for encryption.
+2. Restore-into-empty-installation, tested against a Local Disk provider and fakes.
+3. No remote copy, no Telegram code, no key bundle, no scheduled rolling backups. These arrive in Phase 07.
+
+**Independence rule**: the export, validation and restore code lives in `pcs-application::recovery` and `pcs-infra-fs` and has no dependency on any provider crate. Telegram locators are carried as opaque bytes and validated only by the adapter if present. CI runs the whole recovery test suite in a build with the `telegram` feature **off** (INV-29), so recovery is proven to work with Telegram unavailable.
 
 ## Alternatives considered
 - SQLite file as the backup: not portable across schema changes, not streamable, harder to validate.

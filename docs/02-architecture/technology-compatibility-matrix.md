@@ -24,7 +24,7 @@ Platform order follows LD-08: Win = Windows 11, And = Android, Lin = Linux, Mac 
 | Serialization | serde 1.0.230, serde_json | – | All | Locked by spec |
 | Errors | thiserror 2.0.21 | anyhow only at the binary edge | All | Proposed |
 | Logging | tracing 0.1.45 plus tracing-subscriber | log | All | Locked by spec ("structured tracing") |
-| SQLite | **rusqlite 0.44.0** (libsqlite3-sys 0.41.0) | sqlx 0.9.1 | All | Proposed (ADR-0005). rusqlite has features `sqlcipher`, `bundled-sqlcipher`, `bundled-sqlcipher-vendored-openssl` [VERIFIED from crates.io feature list]. sqlx-sqlite 0.9.1 has only `bundled` and `unbundled` [VERIFIED]. |
+| SQLite access | **Undecided: rusqlite 0.44.0 (libsqlite3-sys 0.41.0) or sqlx 0.9.1 (libsqlite3-sys <0.41)** | – | All (both cross-compiled to Android arm64 in S-05a) | Comparison in ADR-0005, awaiting your decision. They cannot be combined. rusqlite has features `sqlcipher`, `bundled-sqlcipher`, `bundled-sqlcipher-vendored-openssl` [VERIFIED from crates.io feature list]. sqlx-sqlite 0.9.1 has only `bundled` and `unbundled` [VERIFIED]. |
 | Migrations | Custom runner over numbered `.sql` files, or refinery 0.10.0 | sqlx migrate | All | Proposed. Custom runner keeps checksums and backup-before-migrate under our control. |
 | UUID | uuid 1.29.3 (feature `v7`) | ulid 3.0.0 | All | Proposed (UUIDv7) |
 | Hash | sha2 0.11.3 | blake3 1.8.9 for non-integrity uses | All | SHA-256 locked. |

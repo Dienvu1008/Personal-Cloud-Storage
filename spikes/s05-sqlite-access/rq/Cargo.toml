@@ -1,0 +1,8 @@
+[package]
+name = "spike-rq"
+version = "0.0.0"
+edition = "2021"
+[dependencies]
+rusqlite = { version = "=0.44.0", features = ["bundled", "backup"] }
+[profile.release]
+opt-level = 3

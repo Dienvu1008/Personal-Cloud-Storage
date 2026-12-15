@@ -44,7 +44,7 @@ The rule is machine-checked (ADR-0002, INV-01). The composition root is the only
 |---|---|---|
 | Identity & Account | `pcs-domain::identity`, use cases in application | Owner, Account (ADR-0014) |
 | File Catalog | `pcs-domain::catalog` | FileAsset, StorageObject |
-| Virtual Filesystem | `pcs-domain::vfs` | Folder tree, aliases, placement rules |
+| Virtual Filesystem | `pcs-domain::vfs` | Folder tree, `FileEntry` (catalog nodes), delete planner |
 | Storage Providers | `pcs-ports::provider` and `pcs-infra-*` | Contract, capabilities |
 | Transfer Engine | `pcs-domain::transfer` (state machine), `pcs-application::transfer` (orchestration) | |
 | Cache Manager | `pcs-domain::cache` (policy), `pcs-application::cache` | |
@@ -62,7 +62,7 @@ Process (one per app instance)
 ├─ Flutter engine / Dart isolates          (optional at runtime: INV-28)
 ├─ Rust core
 │   ├─ Tokio multi-thread runtime          async orchestration, bounded worker pools
-│   ├─ DB writer thread                    single writer, serialized commands (ADR-0005)
+│   ├─ DB writer                           single logical writer (access layer per ADR-0005, undecided)
 │   ├─ DB reader pool                      N read-only connections (WAL)
 │   ├─ TDLib receive thread                blocking td_receive loop, forwards to a bounded channel
 │   ├─ Hashing / encryption workers        spawn_blocking, bounded
@@ -129,7 +129,7 @@ Key points:
 
 ## 7. Transfer engine (summary; details in ADR-0011)
 
-- State lives in SQLite. The engine is a scheduler over `transfer_jobs`.
+- State lives in SQLite. The engine is a scheduler over `transfer_jobs`. A job carries separate lifecycle, phase, execution, failure and remote-outcome/reconciliation values, with guard rules between them. An upload with an unknown remote outcome cannot be retried until it is reconciled.
 - Workers hold a lease. A stale lease at startup means the job is recovered.
 - Write-ahead intent: the `StorageObject` row (`PENDING`) and an `IntentMarker` exist before the provider call.
 - After `Unknown`, the engine calls `find_by_marker` before any retry.
@@ -141,6 +141,7 @@ Key points:
 - L2 preview and L3 content live under an app-owned cache root. Entries are indexed in `cache_entries`.
 - L3 downloads follow: provider download to `*.part` in the cache's temp dir, then verify, then fsync, then atomic rename, then a `cache_entries` row.
 - TDLib's own file cache is treated as scratch: the file is moved into L3 and deleted from TDLib after verification (F-12).
+- For encrypted objects, previews are generated locally after decryption. Temp plaintext, cache protection and cleanup follow ADR-0017.
 - Eviction touches only cache rows and cache files. Pinned entries are skipped (INV-06).
 
 ## 9. Reconciliation (ADR-0016)
@@ -175,4 +176,5 @@ Key points:
 ## 13. Extensibility: future providers and multipart storage
 
 - A new provider is a new `pcs-infra-*` crate implementing the contract. No domain change.
+- The domain separates **content** (`FileAsset`), **location** (`FileEntry`) and **physical copy** (`StorageObject`). A `StorageObject` knows nothing about folders (ADR-0014).
 - Multipart storage (deferred, LD-09): `StorageObject.layout` is reserved with value `WHOLE` in the MVP. A future `CHUNKED` layout adds a `chunk_manifest` and `chunks` table (ordering, per-chunk locator, per-chunk hash, retry state) and a reassembly step in the transfer engine. The design needs no change to `FileAsset`. ADR-0008 records the reserved points and the limits of this plan.
