@@ -381,7 +381,49 @@ pub(crate) fn sidecar_meta(id: &[u8; 16], s: &Sidecar) -> Meta {
     m
 }
 
-/// Writes the sidecar of `id` through `.pcs-tmp/` and renames it into place. Never overwrites.
+/// Publishes `from` at `to` and fails if `to` exists, atomically (M2.6a).
+///
+/// `std::fs::rename` replaces an existing destination on Windows and Unix, so an existence check
+/// followed by a rename leaves a window in which another process can create the destination, and
+/// the rename then destroys its file. A hard link cannot replace anything: `CreateHardLink` and
+/// `link(2)` fail with "already exists", and the check and the creation are one file-system step.
+/// The caller removes `from` afterwards, which completes a move. `point` names the test hook that
+/// runs just before the commit step (a deterministic interleaving for the race tests).
+pub(crate) fn link_no_replace(
+    sh: &Shared,
+    point: &'static str,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    if let Some(e) = sh.hooks.inject(point) {
+        return Err(e);
+    }
+    fs::hard_link(from, to)
+}
+
+/// Maps a failed no-replace publication. An occupied destination is a structured conflict. A file
+/// system that cannot create hard links (for example FAT or exFAT) is refused with nothing changed:
+/// the operation fails closed instead of falling back to a replacing rename.
+pub(crate) fn publish_error(e: std::io::Error) -> ProviderError {
+    use std::io::ErrorKind as K;
+    match e.kind() {
+        K::AlreadyExists => {
+            ProviderError::Collision("the destination is occupied; nothing was overwritten".into())
+        }
+        K::NotFound
+        | K::PermissionDenied
+        | K::StorageFull
+        | K::QuotaExceeded
+        | K::ReadOnlyFilesystem => io_err(e),
+        kind => ProviderError::Permanent(format!(
+            "cannot publish without replacing an existing file ({kind:?}); the file system may \
+             not support hard links; nothing was changed"
+        )),
+    }
+}
+
+/// Writes the sidecar of `id` through `.pcs-tmp/` and links it into place. Never overwrites, even
+/// when another process creates the sidecar after the check (M2.6a).
 pub(crate) fn write_sidecar(sh: &Shared, id: &[u8; 16], s: &Sidecar) -> PResult<()> {
     let final_meta = sidecar_path(sh, id);
     let tmp = tmp_path(sh, &format!("{}.meta.part", hex(id)));
@@ -393,11 +435,10 @@ pub(crate) fn write_sidecar(sh: &Shared, id: &[u8; 16], s: &Sidecar) -> PResult<
         if final_meta.exists() {
             return Err(ProviderError::Collision("sidecar already exists".into()));
         }
-        fs::rename(&tmp, &final_meta).map_err(io_err)
+        link_no_replace(sh, "ld.sidecar.publish", &tmp, &final_meta).map_err(publish_error)
     })();
-    if result.is_err() {
-        remove_quietly(&tmp);
-    }
+    // The temporary name is always removed: on success the sidecar lives on under its final name.
+    remove_quietly(&tmp);
     result
 }
 

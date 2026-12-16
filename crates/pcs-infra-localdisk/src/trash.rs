@@ -7,9 +7,9 @@
 use crate::locator::{self, hex, Locator};
 use crate::meta::Meta;
 use crate::provider::{
-    fp, locator_path, read_sidecar, remove_quietly, resolve_file, sidecar_path, write_new_file,
-    write_sidecar, HookedWriter, RecoveryReport, RootKind, Shared, Sidecar, README,
-    RESERVED_MARKER, TRASH_DIR,
+    fp, link_no_replace, locator_path, publish_error, read_sidecar, remove_quietly, resolve_file,
+    sidecar_path, write_new_file, write_sidecar, HookedWriter, RecoveryReport, RootKind, Shared,
+    Sidecar, README, RESERVED_MARKER, TRASH_DIR,
 };
 use crate::stream::{copy_hash, io_err};
 use pcs_domain::delete::Confirmation;
@@ -280,9 +280,29 @@ fn hash_file(sh: &Shared, p: &Path, ctx: &OpContext) -> PResult<(u64, Sha256Dige
     copy_hash(&mut f, None, sh.chunk, ctx, len, sh.hooks.as_ref())
 }
 
-/// Moves `from` to `to` (which must not exist). Renames when possible. When the rename reports
-/// another volume, `before_copy` journals the switch, then the file is copied to `part`, verified by
-/// re-reading, renamed to `to`, and only then is `from` removed (C-5 condition 8).
+/// Removes the source of a move after the destination was published. If that fails, the published
+/// destination (which this move created, as a no-replace link) is removed again, so a failed move
+/// leaves the source in place and the destination absent.
+fn remove_source(sh: &Shared, from: &Path, published: &Path) -> PResult<()> {
+    let removed = match sh.hooks.inject("ld.move.remove_source") {
+        Some(e) => Err(e),
+        None => fs::remove_file(from),
+    };
+    removed.map_err(|e| {
+        remove_quietly(published);
+        io_err(e)
+    })
+}
+
+/// Moves `from` to `to` without ever replacing an existing `to` (M2.6a).
+///
+/// Same volume: `to` is published as a hard link of `from`, which fails atomically if `to` exists,
+/// and then `from` is removed. Another volume (the link reports `CrossesDevices`): `before_copy`
+/// journals the switch, then the file is copied to `part`, verified by re-reading, published at
+/// `to` the same no-replace way, and only then is `from` removed (C-5 condition 8).
+///
+/// On any error other than a simulated crash, nothing was moved: `from` is in place and `to` is
+/// either absent or a file this move did not create (it is never touched).
 fn move_file(
     sh: &Shared,
     from: &Path,
@@ -291,17 +311,22 @@ fn move_file(
     ctx: &OpContext,
     before_copy: &mut dyn FnMut() -> PResult<()>,
 ) -> PResult<(Method, Option<Sha256Digest>)> {
+    // Early, cheap refusal. The guarantee does not depend on it: the publication below is atomic.
     if fs::symlink_metadata(to).is_ok() {
         return Err(ProviderError::Collision("move target exists".into()));
     }
-    let renamed = match sh.hooks.inject("ld.move.rename") {
+    let linked = match sh.hooks.inject("ld.move.rename") {
         Some(e) => Err(e),
-        None => fs::rename(from, to),
+        None => link_no_replace(sh, "ld.move.publish", from, to),
     };
-    match renamed {
-        Ok(()) => return Ok((Method::Rename, None)),
+    match linked {
+        Ok(()) => {
+            fp(ctx, "ld.move.after_link")?;
+            remove_source(sh, from, to)?;
+            return Ok((Method::Rename, None));
+        }
         Err(e) if e.kind() == ErrorKind::CrossesDevices => {}
-        Err(e) => return Err(io_err(e)),
+        Err(e) => return Err(publish_error(e)),
     }
     before_copy()?;
     let ctx = uncancellable(ctx);
@@ -349,11 +374,14 @@ fn move_file(
             "copy verification failed; the original was kept".into(),
         ));
     }
-    fs::rename(part, to)
-        .map_err(io_err)
-        .inspect_err(|_| remove_quietly(part))?;
+    // Publish the verified copy without replacing anything, then drop its temporary name.
+    link_no_replace(sh, "ld.move.publish", part, to).map_err(|e| {
+        remove_quietly(part);
+        publish_error(e)
+    })?;
+    remove_quietly(part);
     fp(&ctx, "ld.move.after_copy")?;
-    fs::remove_file(from).map_err(io_err)?;
+    remove_source(sh, from, to)?;
     Ok((Method::Copy, Some(h1)))
 }
 
@@ -627,8 +655,11 @@ pub(crate) fn restore_blocking(
     match moved {
         Ok(_) => {}
         Err(ProviderError::SimulatedCrash(p)) => return Err(ProviderError::SimulatedCrash(p)),
-        Err(e) if is_present(&payload) && !is_present(&target) => {
-            // Nothing was restored: undo the sidecar and the journal entry.
+        Err(e) if is_present(&payload) => {
+            // `move_file` guarantees that an error leaves the payload in place and never touches
+            // an existing target, which may now be another process's file. Nothing was restored:
+            // undo the sidecar this restore wrote and return the journal to TRASHED. The target is
+            // never removed here.
             if let (true, Some((id, _))) = (wrote_sidecar, &sidecar) {
                 remove_quietly(&sidecar_path(sh, id));
             }
@@ -639,8 +670,8 @@ pub(crate) fn restore_blocking(
             }
             return Err(e);
         }
-        // The target already exists (for example the payload removal failed after a verified
-        // copy): the journal stays `RESTORING` and recovery reconciles it at the next open.
+        // The payload is gone (for example removed by someone else mid-restore): the journal
+        // stays `RESTORING` and recovery reconciles it at the next open.
         Err(e) => return Err(e),
     }
     fp(ctx, "ld.restore.after_move")?;

@@ -77,13 +77,15 @@ Logical deletion (trashing a `FileEntry` or a `FileAsset` in the catalog) is a c
 | 4 | – | Rename `payload.part` → `payload`, then remove the original |
 | 5 | Update `meta.pcs` to `state = TRASHED` | same |
 
-The journal is first written with `method = rename`. A rename that fails with "not same device" (`EXDEV`, `ERROR_NOT_SAME_DEVICE`, Rust `ErrorKind::CrossesDevices`) rewrites it with `method = copy` and switches to the copy method. This happens when the user directory contains mount points or junctions. Any failure before the original is removed deletes the item directory and leaves the original untouched. For a managed object, the sidecar is removed after the payload moved (its fields are in the journal).
+The journal is first written with `method = rename`. "Rename" now means a **no-replace move** (M2.6a): the destination is published as a hard link of the source, which the file system refuses atomically if the destination exists, and the source is removed afterwards. `std::fs::rename` is not used for moves, because it replaces an existing destination on Windows and Unix and so leaves a race between an existence check and the commit. If the link fails with "not same device" (`EXDEV`, `ERROR_NOT_SAME_DEVICE`, Rust `ErrorKind::CrossesDevices`), the journal is rewritten with `method = copy` and the copy method runs; its verified copy is also published with a no-replace link. If removing the source fails, the destination this move published is removed again. Any failure before the original is removed deletes the item directory and leaves the original untouched. For a managed object, the sidecar is removed after the payload moved (its fields are in the journal).
+
+**Requirement:** the file system must support hard links (NTFS, ext4 and APFS do; FAT and exFAT do not). Where hard links are unavailable, trash and restore fail with `Permanent`, change nothing and never fall back to a replacing rename.
 
 ### 5.3 Restore (condition 3)
 
 1. Read `meta.pcs`. If missing or unreadable: the item is `DAMAGED` (condition 6, section 6).
 2. If the target is free: journal `RESTORING` with the target, rebuild the managed sidecar, rename `payload` back (across volumes: copy to `<target>.pcs-part` next to the target, verify, rename, then remove `payload`), journal `RESTORED` and remove the item directory. A failure before the payload moved removes the rebuilt sidecar and returns the journal to `TRASHED`.
-3. If the original path is occupied: fail with `Collision`. Never overwrite. The caller may pass an explicit alternative relative path.
+3. If the original path is occupied: fail with `Collision`. Never overwrite. The caller may pass an explicit alternative relative path. This holds even if another process creates the target after the check: the commit step is the no-replace publication of section 5.2, so the other file stays unchanged, the rebuilt sidecar is removed, the journal returns to `TRASHED` and the item stays restorable under the same reference. The rebuilt sidecar is published the same way.
 4. Recreate missing parent directories of the original path.
 5. The catalog restore (entry, asset and storage object state) is the application's job (M3). The provider returns the restored locator.
 
@@ -102,6 +104,7 @@ The journal is first written with `method = rename`. A rename that fails with "n
 | `PREPARING`, copy method, `payload.part` present | Remove `payload.part`. Original untouched |
 | `PREPARING`, copy method, `payload` and original both present | Compare hashes. Equal: remove original, mark `TRASHED`. Different: keep both, mark `DAMAGED`, report |
 | `PREPARING`, payload and original both missing | Mark `DAMAGED`, report |
+| `PREPARING` after a same-volume link, payload and original both present (crash before the source was removed) | Same as the copy-method row: equal hashes, so the original is removed and the item is marked `TRASHED` |
 | `RESTORING`, payload present, target absent | Back to `TRASHED`. A rebuilt sidecar without its object is removed by the object scan |
 | `RESTORING`, payload absent, target present | Remove the item directory (restore finished) |
 | `RESTORING`, payload and target both present (copy method) | Compare hashes. Equal: remove the item directory. Different: keep both, mark `DAMAGED` |

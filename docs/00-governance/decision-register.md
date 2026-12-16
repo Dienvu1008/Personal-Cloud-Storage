@@ -106,6 +106,7 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | R-2 | Trash namespace identity | Stable provider-owned root identity, or constrain to one root | local-disk-provider.md §5.1 (one root per instance, `root_id`, nested roots refused) |
 | R-3 | T-1 stays deferred to M3 and is not counted as an M2 test | – | m2.4a evidence |
 | R-5 | Simulated cross-volume errors are reported as simulated, never as second-volume validation | – | m2.4 and m2.4a evidence |
+| R-6 | The restore race is not an accepted limitation: restore must never overwrite, even if another process creates the target after the check. Corrective checkpoint M2.6a before M3 | Structured conflict, destination unchanged, source recoverable, consistent journal, deterministic race tests, real Windows verification. Platform API, `unsafe` or a new dependency only after presenting alternatives | m2.6a evidence |
 
 ### 1.4 Installation constraints (approved, apply to every install action)
 

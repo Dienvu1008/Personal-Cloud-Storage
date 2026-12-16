@@ -649,6 +649,40 @@ fn folder_name_collisions_do_not_merge_folders() {
 }
 
 #[test]
+fn a_restored_file_keeps_its_fingerprint_so_a_fast_rescan_still_matches() {
+    // M2.6a: trash and restore now publish through a hard link. The file must come back with the
+    // metadata the catalog recorded (size, modification time, Windows creation time).
+    let e = env("pcs-it-restore-fp", &[("a.txt", b"original content")]);
+    e.import(RescanMode::Fast);
+    let before = e.snapshot();
+    let loc = pcs_infra_localdisk::locator::Locator::UserFile("a.txt".into()).encode();
+    let t = block_on(e.provider.trash(loc, OpContext::new("t", "t")))
+        .unwrap()
+        .trash;
+    assert!(!e.path("a.txt").exists());
+    block_on(e.provider.restore(
+        RestoreRequest {
+            trash: t,
+            alternative: None,
+        },
+        OpContext::new("r", "r"),
+    ))
+    .unwrap();
+    assert_eq!(std::fs::read(e.path("a.txt")).unwrap(), b"original content");
+    let r = e.import(RescanMode::Fast);
+    assert_eq!(
+        (r.metadata_unchanged, r.local_modified, r.imported),
+        (1, 0, 0),
+        "{r:#?}"
+    );
+    assert_eq!(
+        e.snapshot().storage_objects,
+        before.storage_objects,
+        "catalog untouched"
+    );
+}
+
+#[test]
 fn import_rejects_an_unknown_target() {
     let e = env("pcs-it-target", &[("a.txt", b"a")]);
     let mut deps_target = e.target;
