@@ -395,7 +395,17 @@ pub(crate) fn link_no_replace(
     from: &Path,
     to: &Path,
 ) -> std::io::Result<()> {
-    if let Some(e) = sh.hooks.inject(point) {
+    link_no_replace_with(sh.hooks.as_ref(), point, from, to)
+}
+
+/// `link_no_replace` for callers that hold hooks but no `Shared` (`LocalDiskFiles`).
+pub(crate) fn link_no_replace_with(
+    hooks: &dyn IoHooks,
+    point: &'static str,
+    from: &Path,
+    to: &Path,
+) -> std::io::Result<()> {
+    if let Some(e) = hooks.inject(point) {
         return Err(e);
     }
     fs::hard_link(from, to)

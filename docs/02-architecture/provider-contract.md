@@ -123,3 +123,17 @@ pub struct OpContext {
 | AT-7 | Send and object safety | Compile-time assertions: `Arc<dyn StorageProvider>`, returned futures are `Send` |
 | AT-8 | Crash simulation | Failpoints at each step of put and trash return `Crash`. A new provider instance runs its recovery scan. Assertions on visible state |
 | AT-9 | Runtime ban | `arch-lint` R7 synthetic tests: a runtime crate in a protected or infra crate fails the lint |
+
+## 10. Ports added around the provider contract (M3.0)
+
+These are not part of `StorageProvider`. They are separate ports in `pcs-ports`, so no provider has to implement them.
+
+| Port | Purpose | Implementations |
+|---|---|---|
+| `LocalFiles` | Hash a source file, publish a file without replacing, remove a temporary file, read a length. The application has no file-system code and no hashing crate | `LocalDiskFiles` (SHA-256, bounded worker pool, no-replace hard-link publication). `FakeLocalFiles` (test digest, same as `FakeProvider`) |
+| `Diagnostics` | Structured events whose values can only be numbers, flags, opaque ids or compile-time codes. A path, a name, a secret or an OS message cannot be passed (INV-14) | `NoDiagnostics`. `MemoryDiagnostics` (tests) |
+| `PlatformExecution` | The restrictions the platform imposes now, as a bit set of suspend reasons | `AlwaysAllowed` (desktop). `ScriptedExecution` (tests) |
+
+**Hashes must agree between the two halves of a pair.** `LocalFiles::hash_file` returns the digest that the paired provider reports as `payload_hash` for the same bytes. `LocalDiskFiles` pairs with Local Disk (SHA-256). `FakeLocalFiles` pairs with `FakeProvider`, whose digest is not SHA-256 (the fake has no SHA-256, because `sha2` is approved for Local Disk only). Mixing the two would make every comparison fail.
+
+Production `Clock` (`SystemClock`) and `IdGenerator` (`UuidV7Generator`, RFC 9562 layout built by hand, strictly increasing even if the clock stands still or jumps back) live in `pcs-core-api`, the composition root.

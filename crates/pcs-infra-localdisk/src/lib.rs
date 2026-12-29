@@ -8,6 +8,7 @@
     deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)
 )]
 
+pub mod files;
 pub mod locator;
 pub mod meta;
 pub mod pool;
@@ -17,6 +18,7 @@ pub mod stream;
 mod trash;
 mod uid;
 
+pub use files::LocalDiskFiles;
 pub use provider::{
     IoHooks, LocalDiskConfig, LocalDiskProvider, NoHooks, RecoveryReport, RootKind,
 };

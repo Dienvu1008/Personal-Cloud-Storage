@@ -21,6 +21,12 @@ pub enum FakeFault {
     /// Return `Unknown` but DO store the object (the dangerous case for blind retries).
     NextPutUnknownButStored,
     FailNextGet(ProviderError),
+    FailNextVerify(ProviderError),
+    /// The next hash verification reports a hash that does not match the stored bytes.
+    NextVerifyWrongHash,
+    FailNextTrash(ProviderError),
+    FailNextRestore(ProviderError),
+    FailNextPurge(ProviderError),
 }
 
 #[derive(Clone, Debug)]
@@ -39,11 +45,24 @@ struct FakeState {
 }
 
 /// In-memory provider.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct FakeProvider {
     state: Mutex<FakeState>,
     faults: Mutex<VecDeque<FakeFault>>,
     put_gate: Mutex<Option<Gate>>,
+    max_object_size: Mutex<Option<u64>>,
+}
+
+impl Default for FakeProvider {
+    fn default() -> Self {
+        Self {
+            state: Mutex::default(),
+            faults: Mutex::default(),
+            put_gate: Mutex::default(),
+            // A small limit by default, so size-limit tests need no large files.
+            max_object_size: Mutex::new(Some(64 * 1024 * 1024)),
+        }
+    }
 }
 
 pub fn fake_digest(bytes: &[u8]) -> Sha256Digest {
@@ -89,6 +108,38 @@ impl FakeProvider {
     /// `put` waits on this gate (after its first cancellation check) before storing.
     pub fn set_put_gate(&self, gate: Gate) {
         *self.put_gate.lock().unwrap_or_else(|e| e.into_inner()) = Some(gate);
+    }
+    /// The size limit the provider reports and enforces (`None` = unknown, not enforced).
+    pub fn set_max_object_size(&self, limit: Option<u64>) {
+        *self
+            .max_object_size
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = limit;
+    }
+    /// Simulates deletion outside PCS: the object vanishes without a trash entry.
+    pub fn forget_object(&self, locator: &ProviderLocator) -> bool {
+        match id_of(locator) {
+            Ok(id) => self
+                .state
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .objects
+                .remove(&id)
+                .is_some(),
+            Err(_) => false,
+        }
+    }
+    /// Simulates silent damage: flips one byte of the stored object (not its recorded marker).
+    pub fn corrupt_object(&self, locator: &ProviderLocator) -> bool {
+        let Ok(id) = id_of(locator) else { return false };
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        match s.objects.get_mut(&id) {
+            Some(o) if !o.bytes.is_empty() => {
+                o.bytes[0] ^= 0xFF;
+                true
+            }
+            _ => false,
+        }
     }
     /// Names of the operations called so far, in order.
     pub fn calls(&self) -> Vec<&'static str> {
@@ -143,7 +194,10 @@ impl StorageProvider for FakeProvider {
         Box::pin(async move {
             Ok(ProviderCapabilities {
                 put: true,
-                max_object_size: Some(64 * 1024 * 1024),
+                max_object_size: *self
+                    .max_object_size
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner()),
                 range_get: false,
                 resumable_put: false,
                 resumable_get: false,
@@ -224,6 +278,16 @@ impl StorageProvider for FakeProvider {
             self.record("put");
             if req.resume.is_some() {
                 return Err(ProviderError::Unsupported("resume"));
+            }
+            let limit = *self
+                .max_object_size
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(limit) = limit.filter(|l| req.expected_size > *l) {
+                return Err(ProviderError::TooLarge {
+                    size: req.expected_size,
+                    limit,
+                });
             }
             let gate = self
                 .put_gate
@@ -321,13 +385,29 @@ impl StorageProvider for FakeProvider {
         Box::pin(async move {
             ctx.check_cancel()?;
             self.record("verify");
+            let fault = self.take_fault(|f| {
+                matches!(
+                    f,
+                    FakeFault::FailNextVerify(_) | FakeFault::NextVerifyWrongHash
+                )
+            });
+            if let Some(FakeFault::FailNextVerify(e)) = fault {
+                return Err(e);
+            }
+            let wrong_hash = matches!(fault, Some(FakeFault::NextVerifyWrongHash));
             let id = id_of(&locator)?;
             let s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             Ok(match s.objects.get(&id) {
                 Some(o) => VerificationReport {
                     exists: true,
                     size: Some(o.bytes.len() as u64),
-                    payload_hash: (level == VerifyLevel::Hash).then(|| fake_digest(&o.bytes)),
+                    payload_hash: (level == VerifyLevel::Hash).then(|| {
+                        let mut h = fake_digest(&o.bytes);
+                        if wrong_hash {
+                            h.0[0] ^= 0xFF;
+                        }
+                        h
+                    }),
                     level,
                 },
                 None => VerificationReport {
@@ -347,6 +427,11 @@ impl StorageProvider for FakeProvider {
         Box::pin(async move {
             ctx.check_cancel()?;
             self.record("trash");
+            if let Some(FakeFault::FailNextTrash(e)) =
+                self.take_fault(|f| matches!(f, FakeFault::FailNextTrash(_)))
+            {
+                return Err(e);
+            }
             let id = id_of(&locator)?;
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let o = s.objects.remove(&id).ok_or(ProviderError::NotFound)?;
@@ -365,6 +450,11 @@ impl StorageProvider for FakeProvider {
         Box::pin(async move {
             ctx.check_cancel()?;
             self.record("restore");
+            if let Some(FakeFault::FailNextRestore(e)) =
+                self.take_fault(|f| matches!(f, FakeFault::FailNextRestore(_)))
+            {
+                return Err(e);
+            }
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let (orig, _) = s
                 .trash
@@ -416,6 +506,11 @@ impl StorageProvider for FakeProvider {
         Box::pin(async move {
             ctx.check_cancel()?;
             self.record("purge");
+            if let Some(FakeFault::FailNextPurge(e)) =
+                self.take_fault(|f| matches!(f, FakeFault::FailNextPurge(_)))
+            {
+                return Err(e);
+            }
             let _: Confirmation = confirmation.confirmed;
             let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
             Ok(if s.trash.remove(&confirmation.trash.0).is_some() {

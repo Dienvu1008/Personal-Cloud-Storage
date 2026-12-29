@@ -8,12 +8,18 @@
 )]
 
 pub mod crypto;
+pub mod diag;
+pub mod files;
+pub mod platform;
 pub mod provider;
 pub mod repos;
 pub mod runtime;
 pub mod scan;
 
 pub use crypto::*;
+pub use diag::*;
+pub use files::*;
+pub use platform::*;
 pub use provider::*;
 pub use repos::*;
 pub use runtime::*;
