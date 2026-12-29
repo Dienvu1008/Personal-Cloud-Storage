@@ -323,19 +323,39 @@ impl Run<'_, '_> {
         let (owner, now) = (self.target.owner, self.now());
         let new_id = FolderId::from_bytes(self.deps.ids.new_id());
         let policy = self.policy;
-        let (id, created) = with_write(self.deps.store, |r| {
+        // `Err(name)`: a live entry already has this logical name (a folder and an entry may not
+        // share one in the same folder).
+        let placed = with_write(self.deps.store, |r| {
             if let Some(f) = r.find_child_folder(parent, &key)? {
-                return Ok((f.folder_id, false));
+                return Ok(Ok((f.folder_id, false)));
+            }
+            if let Some(e) = r.find_live_entry(parent, &key)? {
+                return Ok(Err(e.name));
             }
             let f = Folder::new_child(new_id, owner, parent, &name, policy, now)
                 .map_err(|e| RepoError::Constraint(e.to_string()))?;
             r.insert_folder(&f)?;
-            Ok::<_, RepoError>((new_id, true))
+            Ok::<_, RepoError>(Ok((new_id, true)))
         })?;
-        if created {
-            self.report.folders_created += 1;
+        match placed {
+            Ok((id, created)) => {
+                if created {
+                    self.report.folders_created += 1;
+                }
+                Ok(Some(id))
+            }
+            Err(entry_name) => {
+                let parent_path = components[..components.len() - 1].join("/");
+                let reason = classify_collision(&entry_name, physical, self.policy)
+                    .map(|r| r.as_str())
+                    .unwrap_or("KEY");
+                let details = format!(
+                    "folder name collision ({reason}) in '{parent_path}': existing entry '{entry_name}' and folder '{physical}'; the folder's files are recorded without entries"
+                );
+                self.open_name_collision(None, None, details)?;
+                Ok(None)
+            }
         }
-        Ok(Some(id))
     }
 
     fn open_name_collision(
@@ -561,11 +581,26 @@ impl Run<'_, '_> {
             let (Some(folder), Some(name)) = (parent, logical.as_ref()) else {
                 return Ok(false);
             };
-            if let Some(existing) = r.find_live_entry(folder, &name_key(name, policy))? {
+            // Names are unique among live entries AND folders together (data-model.md 3.6).
+            let key = name_key(name, policy);
+            let clash = if let Some(existing) = r.find_live_entry(folder, &key)? {
                 let existing_raw = r
                     .get_asset(existing.asset_id)?
                     .map(|a| a.original_name)
                     .unwrap_or_else(|| existing.name.clone());
+                Some((
+                    format!(
+                        "entry '{}' (asset {}, original name '{existing_raw}')",
+                        existing.name,
+                        hex(&existing.asset_id.as_bytes())
+                    ),
+                    existing_raw,
+                ))
+            } else {
+                r.find_child_folder(folder, &key)?
+                    .map(|f| (format!("folder '{}'", f.name), f.name))
+            };
+            if let Some((what, existing_raw)) = clash {
                 let reason = classify_collision(&existing_raw, &physical, policy)
                     .map(|c| c.as_str())
                     .unwrap_or("KEY");
@@ -579,9 +614,7 @@ impl Run<'_, '_> {
                     detected_at: now,
                     resolved_at: None,
                     details: format!(
-                        "name collision ({reason}): imported file '{rel}' and existing entry '{}' (asset {}, original name '{existing_raw}'); no entry created for the imported file",
-                        existing.name,
-                        hex(&existing.asset_id.as_bytes())
+                        "name collision ({reason}): imported file '{rel}' and existing {what}; no entry created for the imported file"
                     ),
                 })?;
                 collided = true;

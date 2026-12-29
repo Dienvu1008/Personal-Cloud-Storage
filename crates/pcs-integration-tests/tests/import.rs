@@ -683,6 +683,108 @@ fn a_restored_file_keeps_its_fingerprint_so_a_fast_rescan_still_matches() {
 }
 
 #[test]
+fn an_imported_file_never_shares_a_name_with_an_existing_folder() {
+    // data-model.md 3.6: names are unique among live entries AND folders together in one folder.
+    let e = env("pcs-it-xns-file", &[("Readme", b"a file")]);
+    let d = pcs_application::catalog::CatalogDeps {
+        store: &e.store,
+        clock: &e.clock,
+        ids: &e.ids,
+    };
+    let folder =
+        pcs_application::catalog::create_folder(&d, e.target.owner, e.target.folder, "README")
+            .unwrap();
+    let r = e.import(RescanMode::Fast);
+    assert_eq!(
+        (r.imported, r.unplaced, r.name_collisions),
+        (1, 1, 1),
+        "{r:#?}"
+    );
+    let c = e.conflicts();
+    assert_eq!(c.len(), 1);
+    assert!(
+        c[0].details.contains("(CASE)") && c[0].details.contains("existing folder 'README'"),
+        "{}",
+        c[0].details
+    );
+    assert!(
+        e.entries_in(&[]).is_empty(),
+        "no entry was created beside the folder"
+    );
+    let s = e.snapshot();
+    assert_eq!(
+        s.folders
+            .iter()
+            .filter(|f| f.folder_id == folder.folder_id)
+            .count(),
+        1
+    );
+    assert_eq!(
+        s.assets.len(),
+        1,
+        "the file is still tracked, never lost from view"
+    );
+    // A rescan opens nothing new.
+    let r = e.import(RescanMode::Fast);
+    assert_eq!((r.imported, r.name_collisions), (0, 0), "{r:#?}");
+    assert_eq!(e.conflicts().len(), 1);
+}
+
+#[test]
+fn an_imported_folder_never_shares_a_name_with_an_existing_entry() {
+    let e = env("pcs-it-xns-folder", &[("docs/a.txt", b"inside")]);
+    let asset = AssetId::from_bytes([0xB1; 16]);
+    with_write(&e.store, |r| {
+        let mut a = FileAsset::new(asset, e.target.owner, "Docs", "x", 1, None, 1).unwrap();
+        a.status = AssetStatus::Active;
+        r.insert_asset(&a)?;
+        r.insert_entry(
+            &FileEntry::new(
+                EntryId::from_bytes([0xB2; 16]),
+                e.target.owner,
+                asset,
+                e.target.folder,
+                "Docs",
+                EntryKind::Primary,
+                CasePolicy::Insensitive,
+                1,
+            )
+            .unwrap(),
+        )
+    })
+    .unwrap();
+    let r = e.import(RescanMode::Fast);
+    assert_eq!(
+        (r.folders_created, r.imported, r.unplaced, r.name_collisions),
+        (0, 1, 1, 1),
+        "{r:#?}"
+    );
+    let c = e.conflicts();
+    assert!(
+        c[0].details
+            .starts_with("folder name collision (IDENTICAL)")
+            || c[0].details.starts_with("folder name collision (CASE)"),
+        "{}",
+        c[0].details
+    );
+    assert!(
+        c[0].details.contains("existing entry 'Docs'"),
+        "{}",
+        c[0].details
+    );
+    let s = e.snapshot();
+    assert_eq!(
+        s.folders.len(),
+        1,
+        "only the root: no folder was created beside the entry"
+    );
+    assert_eq!(s.entries.len(), 1, "the existing entry is untouched");
+    let r = e.import(RescanMode::Fast);
+    assert_eq!((r.name_collisions, r.imported), (0, 0), "{r:#?}");
+    assert_eq!(e.conflicts().len(), 1);
+}
+
+#[test]
 fn import_rejects_an_unknown_target() {
     let e = env("pcs-it-target", &[("a.txt", b"a")]);
     let mut deps_target = e.target;

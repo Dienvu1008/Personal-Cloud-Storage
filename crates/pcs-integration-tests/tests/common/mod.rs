@@ -170,6 +170,87 @@ impl Env {
     }
 }
 
+/// A real SQLite catalog with one owner and a root folder, and no provider or source folder.
+pub struct CatEnv {
+    pub store: SqliteStore,
+    pub ids: SeqIds,
+    pub clock: StepClock,
+    pub owner: OwnerId,
+    pub root: FolderId,
+    pub provider: ProviderId,
+    _db_dir: TestDir,
+}
+
+pub fn cat_env() -> CatEnv {
+    let db_dir = TestDir::new("pcs-it-cat");
+    let (store, _) = SqliteStore::open(&db_dir.path().join("catalog.db"), 1).unwrap();
+    let owner = OwnerId::from_bytes(id(0xA0, 1));
+    let root = FolderId::from_bytes(id(0xA0, 2));
+    let provider = ProviderId::from_bytes(id(0xA0, 4));
+    with_write(&store, |r| {
+        r.insert_owner(&Owner {
+            owner_id: owner,
+            display_name: "Me".into(),
+            created_at: 1,
+            updated_at: 1,
+            revision: 1,
+        })?;
+        r.insert_folder(&Folder::new_root(root, owner, CasePolicy::Insensitive, 1))?;
+        insert_provider_row(r, owner, AccountId::from_bytes(id(0xA0, 3)), provider)
+    })
+    .unwrap();
+    CatEnv {
+        store,
+        ids: SeqIds::new(0xC0),
+        clock: StepClock::new(1_000),
+        owner,
+        root,
+        provider,
+        _db_dir: db_dir,
+    }
+}
+
+impl CatEnv {
+    pub fn deps(&self) -> pcs_application::catalog::CatalogDeps<'_> {
+        pcs_application::catalog::CatalogDeps {
+            store: &self.store,
+            clock: &self.clock,
+            ids: &self.ids,
+        }
+    }
+    pub fn snapshot(&self) -> Snapshot {
+        with_read(&self.store, |r| r.read_snapshot()).unwrap()
+    }
+    /// An asset with one present, verified storage object (no entry yet).
+    pub fn add_asset(&self, original_name: &str, n: u8) -> pcs_domain::AssetId {
+        use pcs_domain::catalog::FileAsset;
+        use pcs_domain::storage::{ProviderLocator, StorageObject};
+        let asset = pcs_domain::AssetId::from_bytes(id(0xD0, n));
+        let h = pcs_domain::Sha256Digest([n; 32]);
+        with_write(&self.store, |r| {
+            let mut a =
+                FileAsset::new(asset, self.owner, original_name, "x", 4, Some(h), 1).unwrap();
+            a.status = pcs_domain::enums::AssetStatus::Active;
+            r.insert_asset(&a)?;
+            let mut o = StorageObject::new_pending(
+                pcs_domain::StorageObjectId::from_bytes(id(0xD1, n)),
+                asset,
+                1,
+                self.provider,
+                h,
+                4,
+                format!("test-marker-{n}"),
+                1,
+            );
+            o.mark_stored(ProviderLocator(vec![b'T', n]), 4, h, 1)
+                .unwrap();
+            r.insert_object(&o)
+        })
+        .unwrap();
+        asset
+    }
+}
+
 /// Every source file (excluding PCS folders): relative path, bytes and modification time.
 pub fn source_state(root: &Path) -> Vec<(String, Vec<u8>, std::time::SystemTime)> {
     fn walk(base: &Path, p: &Path, out: &mut Vec<(String, Vec<u8>, std::time::SystemTime)>) {
