@@ -2,7 +2,7 @@
 
 **Phase 01 is NOT complete.** This document tracks progress by milestone. A milestone is complete only when its acceptance criteria are verified, with the evidence recorded in `docs/evidence/step5/`.
 
-Current state: **M1 accepted** (checkpoint `05c3d9f`). **M2 implemented** in sub-checkpoints M2.0 to M2.6 and **awaiting your review** ([m2.6 report](../evidence/step6/m2.6-large-file-and-m2-report.md)). M3 is not started.
+Current state: **M1 and M2 accepted** (M2 closed after the corrective checkpoint M2.6a, commit `fb5259d`; [M2 report](../evidence/step6/m2.6-large-file-and-m2-report.md)). **M3 plan written** ([m3-plan.md](m3-plan.md)) and awaiting your decisions. No M3 code exists.
 
 ## 1. Milestones (your Step 5 instruction)
 
@@ -10,7 +10,7 @@ Current state: **M1 accepted** (checkpoint `05c3d9f`). **M2 implemented** in sub
 |---|---|---|
 | **M1** Foundation stabilization | Workspace, domain, ports, SQLite, formatting, lint, dependency boundaries, build configuration | **Checkpoint reached.** See section 3 |
 | M2 | Local Disk provider | **Implemented, awaiting review.** Acceptance criteria M2-A1 to M2-A8 assessed in the [M2 report](../evidence/step6/m2.6-large-file-and-m2-report.md). Evidence per sub-checkpoint in `docs/evidence/step6/` |
-| M3 | Application services and transfer engine | Not started |
+| M3 | Application services and transfer engine | **Plan written, awaiting your decisions.** No code. See [m3-plan.md](m3-plan.md), decisions E-1 to E-12 |
 | M4 | Cryptography, key hierarchy, recovery manifest | Not started |
 | M5 | Flutter shell and Rust bridge | Not started |
 | M6 | Android CI and Phase 01 hardening | Not started |
