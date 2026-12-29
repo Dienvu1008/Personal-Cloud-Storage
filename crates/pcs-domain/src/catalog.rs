@@ -150,6 +150,31 @@ impl FileAsset {
             revision: 1,
         })
     }
+    /// All of its entries were removed from the catalog. Its storage objects are not touched.
+    pub fn trash(&mut self, now: Millis) -> Result<(), DomainError> {
+        if self.status != AssetStatus::Active {
+            return Err(DomainError::IllegalTransition(format!(
+                "trash asset from {:?}",
+                self.status
+            )));
+        }
+        self.status = AssetStatus::Trashed;
+        self.deleted_at = Some(now);
+        self.touch(now);
+        Ok(())
+    }
+    pub fn restore(&mut self, now: Millis) -> Result<(), DomainError> {
+        if self.status != AssetStatus::Trashed {
+            return Err(DomainError::IllegalTransition(format!(
+                "restore asset from {:?}",
+                self.status
+            )));
+        }
+        self.status = AssetStatus::Active;
+        self.deleted_at = None;
+        self.touch(now);
+        Ok(())
+    }
     pub fn touch(&mut self, now: Millis) {
         self.updated_at = now;
         self.revision += 1;
@@ -220,6 +245,32 @@ impl FileEntry {
     pub fn move_to(&mut self, parent: FolderId, now: Millis) {
         self.parent_folder_id = parent;
         self.touch(now);
+    }
+    /// Logical delete: the entry leaves listings and frees its name. Nothing physical changes.
+    pub fn trash(&mut self, now: Millis) -> Result<(), DomainError> {
+        if self.status != EntryStatus::Active {
+            return Err(DomainError::IllegalTransition(format!(
+                "trash entry from {:?}",
+                self.status
+            )));
+        }
+        self.status = EntryStatus::Trashed;
+        self.deleted_at = Some(now);
+        self.touch(now);
+        Ok(())
+    }
+    /// Brings a trashed entry back. The caller has checked that its name is free.
+    pub fn restore(&mut self, now: Millis) -> Result<(), DomainError> {
+        if self.status != EntryStatus::Trashed {
+            return Err(DomainError::IllegalTransition(format!(
+                "restore entry from {:?}",
+                self.status
+            )));
+        }
+        self.status = EntryStatus::Active;
+        self.deleted_at = None;
+        self.touch(now);
+        Ok(())
     }
     pub fn touch(&mut self, now: Millis) {
         self.updated_at = now;
@@ -335,5 +386,47 @@ mod tests {
         }
         assert!(validate_original_name("a/b").is_err());
         assert!(validate_original_name("a\0b").is_err());
+    }
+    #[test]
+    fn logical_trash_and_restore_only_change_status_and_deletion_time() {
+        let mut a = asset("a.txt");
+        a.status = AssetStatus::Active;
+        let mut e = FileEntry::new(
+            EntryId::from_uuid(Uuid::from_u128(3)),
+            owner(),
+            a.asset_id,
+            fid(4),
+            "a.txt",
+            EntryKind::Primary,
+            P,
+            10,
+        )
+        .unwrap();
+        let (name, key) = (e.name.clone(), e.name_normalized.clone());
+        e.trash(20).unwrap();
+        assert_eq!(
+            (e.status, e.deleted_at, e.is_live()),
+            (EntryStatus::Trashed, Some(20), false)
+        );
+        assert_eq!(
+            (e.name.clone(), e.name_normalized.clone()),
+            (name, key),
+            "the name is kept"
+        );
+        assert!(e.trash(21).is_err(), "not twice");
+        e.restore(30).unwrap();
+        assert_eq!((e.status, e.deleted_at), (EntryStatus::Active, None));
+        assert!(e.restore(31).is_err(), "only a trashed entry restores");
+        a.trash(40).unwrap();
+        assert_eq!((a.status, a.deleted_at), (AssetStatus::Trashed, Some(40)));
+        assert!(a.trash(41).is_err());
+        a.restore(50).unwrap();
+        assert_eq!((a.status, a.deleted_at), (AssetStatus::Active, None));
+        assert!(a.restore(51).is_err());
+        let mut importing = asset("b.txt");
+        assert!(
+            importing.trash(1).is_err(),
+            "an importing asset is not trashed"
+        );
     }
 }

@@ -9,4 +9,7 @@
 )]
 
 pub mod catalog;
+pub mod delete;
 pub mod import;
+pub mod locks;
+pub mod physical;

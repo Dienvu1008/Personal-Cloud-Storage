@@ -13,5 +13,5 @@ pub mod support;
 pub use exec::{block_on, poll_once, CountingWaker, Gate};
 pub use fake::{FakeFault, FakeProvider};
 pub use files::FakeLocalFiles;
-pub use harness::{run_bounded, ManualClock, MemoryDiagnostics, ScriptedExecution};
+pub use harness::{run_bounded, ManualClock, MapRegistry, MemoryDiagnostics, ScriptedExecution};
 pub use support::{ScriptedFailpoints, SeqIds, StepClock, TestDir};

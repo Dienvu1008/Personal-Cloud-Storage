@@ -104,7 +104,7 @@ Three categories, kept apart: **Approved** (locked), **Proposed** (needs your ap
 | D-4 | Fast rescan (default, metadata comparison, re-hash on change) and deep verification (re-hash all). Full re-hash on every rescan rejected | Matching metadata is not content verification; freshness separate from integrity; documented same-size limitation; initial import hashes fully; 4 GiB bounded memory applies | data-model.md §3b, local-disk-provider.md §7 |
 | R-1 | Trash ids are collision-resistant operation ids, with creation time as separate metadata | No unapproved dependency | local-disk-provider.md §5.1 |
 | R-2 | Trash namespace identity | Stable provider-owned root identity, or constrain to one root | local-disk-provider.md §5.1 (one root per instance, `root_id`, nested roots refused) |
-| R-3 | T-1 stays deferred to M3 and is not counted as an M2 test | – | m2.4a evidence |
+| R-3 | T-1 stays deferred to M3 and is not counted as an M2 test | **Closed in M3.2** (DX-1) | m2.4a, m3.2 evidence |
 | R-5 | Simulated cross-volume errors are reported as simulated, never as second-volume validation | – | m2.4 and m2.4a evidence |
 | R-6 | The restore race is not an accepted limitation: restore must never overwrite, even if another process creates the target after the check. Corrective checkpoint M2.6a before M3 | Structured conflict, destination unchanged, source recoverable, consistent journal, deterministic race tests, real Windows verification. Platform API, `unsafe` or a new dependency only after presenting alternatives | m2.6a evidence |
 

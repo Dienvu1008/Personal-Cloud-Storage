@@ -170,6 +170,36 @@ impl Env {
     }
 }
 
+/// Hooks for Local Disk race tests: at a named point another process creates a file.
+#[derive(Debug, Default)]
+pub struct RaceHook {
+    armed: std::sync::Mutex<Option<(&'static str, PathBuf, Vec<u8>)>>,
+}
+
+impl RaceHook {
+    pub fn arm(&self, point: &'static str, path: PathBuf, bytes: &[u8]) {
+        *self.armed.lock().unwrap() = Some((point, path, bytes.to_vec()));
+    }
+}
+
+impl pcs_infra_localdisk::ChunkHook for RaceHook {}
+impl pcs_infra_localdisk::IoHooks for RaceHook {
+    fn inject(&self, point: &'static str) -> Option<std::io::Error> {
+        let fire = {
+            let mut g = self.armed.lock().unwrap();
+            if g.as_ref().is_some_and(|(p, _, _)| *p == point) {
+                g.take()
+            } else {
+                None
+            }
+        };
+        if let Some((_, path, bytes)) = fire {
+            std::fs::write(path, bytes).unwrap();
+        }
+        None
+    }
+}
+
 /// A real SQLite catalog with one owner and a root folder, and no provider or source folder.
 pub struct CatEnv {
     pub store: SqliteStore,
@@ -220,6 +250,25 @@ impl CatEnv {
     }
     pub fn snapshot(&self) -> Snapshot {
         with_read(&self.store, |r| r.read_snapshot()).unwrap()
+    }
+    /// An asset with no storage object and no entry.
+    pub fn add_bare_asset(&self, original_name: &str, n: u8) -> pcs_domain::AssetId {
+        use pcs_domain::catalog::FileAsset;
+        let asset = pcs_domain::AssetId::from_bytes(id(0xD0, n));
+        with_write(&self.store, |r| {
+            let h = pcs_domain::Sha256Digest([n; 32]);
+            let mut a =
+                FileAsset::new(asset, self.owner, original_name, "x", 4, Some(h), 1).unwrap();
+            a.status = pcs_domain::enums::AssetStatus::Active;
+            r.insert_asset(&a)
+        })
+        .unwrap();
+        asset
+    }
+    pub fn object(&self, id: pcs_domain::StorageObjectId) -> pcs_domain::storage::StorageObject {
+        with_read(&self.store, |r| r.get_object(id))
+            .unwrap()
+            .unwrap()
     }
     /// An asset with one present, verified storage object (no entry yet).
     pub fn add_asset(&self, original_name: &str, n: u8) -> pcs_domain::AssetId {

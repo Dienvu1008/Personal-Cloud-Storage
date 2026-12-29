@@ -84,6 +84,39 @@ impl PlatformExecution for ScriptedExecution {
     }
 }
 
+/// A registry of provider instances by id, for tests.
+#[derive(Default)]
+pub struct MapRegistry(Mutex<Vec<(pcs_domain::ProviderId, std::sync::Arc<dyn StorageProvider>)>>);
+
+impl std::fmt::Debug for MapRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MapRegistry").finish_non_exhaustive()
+    }
+}
+
+impl MapRegistry {
+    pub fn new() -> Self {
+        Self::default()
+    }
+    /// Registers `p` for `id`, replacing an earlier instance (a provider reopened after a crash).
+    pub fn add(&self, id: pcs_domain::ProviderId, p: std::sync::Arc<dyn StorageProvider>) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.retain(|(i, _)| *i != id);
+        g.push((id, p));
+    }
+}
+
+impl ProviderRegistry for MapRegistry {
+    fn provider(&self, id: pcs_domain::ProviderId) -> Option<std::sync::Arc<dyn StorageProvider>> {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .find(|(i, _)| *i == id)
+            .map(|(_, p)| p.clone())
+    }
+}
+
 /// Runs `futures` on at most `max_threads` threads, each future driven to completion with
 /// `block_on`, and returns the outputs in input order. This is the test stand-in for the
 /// composition root's executor: the engine itself is runtime-free (decision E-1).

@@ -250,6 +250,67 @@ impl StorageObject {
         self.state = ObjectState::Deleting;
         self.touch(now);
     }
+
+    // Write-ahead physical removal (M3.2, INV-23). `Deleting` records the intent BEFORE the provider
+    // call. Whether it is a trash or a purge shows in `trash_ref`: `None` means a copy that was
+    // present is being moved to the provider's trash, `Some` means a trashed copy is being purged.
+
+    /// Records the intent to trash (from `Present`) or to purge (from `Trashed`).
+    pub fn begin_physical_removal(&mut self, now: Millis) -> Result<(), DomainError> {
+        match self.state {
+            ObjectState::Present | ObjectState::Trashed => {
+                self.state = ObjectState::Deleting;
+                self.touch(now);
+                Ok(())
+            }
+            other => Err(DomainError::IllegalTransition(format!(
+                "begin removal from {other:?}"
+            ))),
+        }
+    }
+    /// The provider trashed the copy. Only from a `Deleting` trash intent (`trash_ref` is `None`).
+    pub fn complete_trash(&mut self, trash_ref: Vec<u8>, now: Millis) -> Result<(), DomainError> {
+        if self.state != ObjectState::Deleting || self.trash_ref.is_some() {
+            return Err(DomainError::IllegalTransition(
+                "complete_trash needs a Deleting trash intent".into(),
+            ));
+        }
+        self.state = ObjectState::Trashed;
+        self.trash_ref = Some(trash_ref);
+        self.touch(now);
+        Ok(())
+    }
+    /// The provider did not remove anything: back to where the intent started.
+    pub fn abort_physical_removal(&mut self, now: Millis) -> Result<(), DomainError> {
+        if self.state != ObjectState::Deleting {
+            return Err(DomainError::IllegalTransition(
+                "abort needs a Deleting object".into(),
+            ));
+        }
+        self.state = if self.trash_ref.is_some() {
+            ObjectState::Trashed
+        } else {
+            ObjectState::Present
+        };
+        self.touch(now);
+        Ok(())
+    }
+    /// The provider purged the trashed copy. Only from a `Deleting` purge intent.
+    pub fn complete_purge(&mut self, now: Millis) -> Result<(), DomainError> {
+        if self.state != ObjectState::Deleting || self.trash_ref.is_none() {
+            return Err(DomainError::IllegalTransition(
+                "complete_purge needs a Deleting purge intent".into(),
+            ));
+        }
+        self.state = ObjectState::Deleted;
+        self.trash_ref = None;
+        self.touch(now);
+        Ok(())
+    }
+    /// True for a `Deleting` object whose intent was a purge.
+    pub fn is_purge_intent(&self) -> bool {
+        self.state == ObjectState::Deleting && self.trash_ref.is_some()
+    }
     pub fn mark_deleted(&mut self, now: Millis) {
         self.state = ObjectState::Deleted;
         self.touch(now);
@@ -334,5 +395,72 @@ mod tests {
         o.mark_purged(5).unwrap();
         assert_eq!(o.state, ObjectState::Deleted);
         assert!(o.mark_restored(ProviderLocator(vec![2]), 6).is_err());
+    }
+
+    fn present() -> StorageObject {
+        let mut o = obj();
+        o.mark_stored(ProviderLocator(vec![1]), 10, Sha256Digest([1; 32]), 1)
+            .unwrap();
+        o
+    }
+
+    #[test]
+    fn write_ahead_trash_has_an_intent_and_both_exits() {
+        // Intent, then the provider trashed it.
+        let mut o = present();
+        o.begin_physical_removal(2).unwrap();
+        assert_eq!(
+            (o.state, o.is_purge_intent()),
+            (ObjectState::Deleting, false)
+        );
+        assert!(
+            !o.is_valid_copy(),
+            "a copy being removed is not a valid copy"
+        );
+        o.complete_trash(vec![7], 3).unwrap();
+        assert_eq!(
+            (o.state, o.trash_ref.clone()),
+            (ObjectState::Trashed, Some(vec![7]))
+        );
+        // Intent, then the provider did nothing: back to present.
+        let mut o = present();
+        o.begin_physical_removal(2).unwrap();
+        o.abort_physical_removal(3).unwrap();
+        assert_eq!((o.state, o.trash_ref.clone()), (ObjectState::Present, None));
+        assert!(o.is_valid_copy());
+        // Guards.
+        assert!(o.complete_trash(vec![1], 4).is_err(), "no intent");
+        assert!(o.abort_physical_removal(4).is_err());
+        assert!(
+            obj().begin_physical_removal(1).is_err(),
+            "pending cannot be removed"
+        );
+    }
+
+    #[test]
+    fn write_ahead_purge_keeps_the_reference_until_it_completes() {
+        let mut o = present();
+        o.mark_trashed(vec![9], 2).unwrap();
+        o.begin_physical_removal(3).unwrap();
+        assert!(o.is_purge_intent());
+        assert_eq!(
+            o.trash_ref,
+            Some(vec![9]),
+            "the item is still named while it is being purged"
+        );
+        assert!(
+            o.complete_trash(vec![1], 4).is_err(),
+            "a purge intent is not a trash intent"
+        );
+        // Aborting returns to the trash, still referencing the same item.
+        let mut aborted = o.clone();
+        aborted.abort_physical_removal(4).unwrap();
+        assert_eq!(
+            (aborted.state, aborted.trash_ref),
+            (ObjectState::Trashed, Some(vec![9]))
+        );
+        o.complete_purge(5).unwrap();
+        assert_eq!((o.state, o.trash_ref), (ObjectState::Deleted, None));
+        assert!(present().complete_purge(1).is_err());
     }
 }

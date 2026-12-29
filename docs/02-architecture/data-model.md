@@ -329,6 +329,27 @@ Carry-forward for M4: neither `owner_settings` nor `source_fingerprints` is in t
 | Conflict | `OPEN → RESOLVED / DISMISSED` | |
 | Provider connection | `CONNECTING → CONNECTED ↔ OFFLINE`, `AUTH_REQUIRED`, `ERROR`, `DISABLED` | |
 
+## 5a. Logical and physical delete (M3.2)
+
+**Logical delete** changes the catalog only and never calls a provider.
+- An entry goes `ACTIVE` to `TRASHED` (`deleted_at` set). It leaves listings and its name becomes free. Its asset and storage objects are untouched.
+- Removing an asset from the catalog trashes all its live entries and the asset itself (`ACTIVE` to `TRASHED`). Its storage objects stay on the provider.
+- Restoring an entry makes it `ACTIVE` again and returns a trashed asset to `ACTIVE`. If the name is taken (by an entry or a folder), nothing is restored: a `NAME_COLLISION` conflict is opened once, and the caller restores again with a free name.
+
+**Physical removal** moves a storage object through its provider's trash, with the intent written first (INV-23):
+
+| From | To | Provider call | Notes |
+|---|---|---|---|
+| `PRESENT` | `DELETING` | – | Intent to trash. `trash_ref` is empty. Checks the last-valid-copy rule (INV-11) |
+| `DELETING` (trash intent) | `TRASHED` | `trash` returned | `trash_ref` set to the provider's reference |
+| `DELETING` (trash intent) | `PRESENT` | `trash` failed | Nothing moved, back where it was |
+| `TRASHED` | `PRESENT` | `restore` returned | Locator follows the provider's answer. A refused restore leaves it `TRASHED` with a valid reference |
+| `TRASHED` | `DELETING` | – | Intent to purge. `trash_ref` is kept, which tells a purge intent from a trash intent |
+| `DELETING` (purge intent) | `DELETED` | `purge` returned | `trash_ref` cleared |
+| `DELETING` (purge intent) | `TRASHED` | `purge` failed | For example a damaged item that needs the strongest confirmation |
+
+A trashed or `DELETING` copy is not a valid copy (`is_valid_copy`). After a crash, `recover_physical_removals` reads the provider's own trash and decides whether each step happened: it records what already happened or puts the object back, and never deletes. A trashed object whose provider item has vanished is looked up again by its locator and marker (a restore that finished). If it is found nowhere, it is marked `MISSING` with a `REMOTE_MISSING` conflict. No schema change was needed.
+
 ## 6. Availability (derived, never stored)
 
 **Logical availability** answers "can the user open this file now": from the cache, a present Local Disk copy, or a reachable remote copy.

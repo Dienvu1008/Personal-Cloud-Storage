@@ -1,6 +1,6 @@
 # M3 Plan: Application Services and Transfer Engine
 
-Status: **Approved, decisions E-1 to E-12 all accepted as recommended.** M3.0 and M3.1 are done (evidence in `docs/evidence/step7/`). M3.2 to M3.6 have not started. Each sub-checkpoint ends with the full gate and its own commit.
+Status: **Approved, decisions E-1 to E-12 all accepted as recommended.** M3.0, M3.1 and M3.2 are done (evidence in `docs/evidence/step7/`). M3.3 to M3.6 have not started. Each sub-checkpoint ends with the full gate and its own commit.
 
 Scope: the catalog use cases and the transfer engine of Phase 01, in `pcs-application`, tested end to end with real SQLite and real Local Disk roots (the `pcs-integration-tests` crate) plus the deterministic `FakeProvider` for faults. Designs it implements: [ADR-0011](../adr/0011-transfer-state-machine-and-background-execution.md) (state model, guards G-1 to G-8, recovery table), [provider-contract.md](../02-architecture/provider-contract.md) (CC-1 orchestration limits, error classes), [local-disk-provider.md](../02-architecture/local-disk-provider.md) sections 5 and 7, [data-model.md](../02-architecture/data-model.md), [invariants.md](../00-governance/invariants.md).
 
