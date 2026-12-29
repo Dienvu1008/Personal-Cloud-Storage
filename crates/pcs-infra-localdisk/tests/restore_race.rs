@@ -9,70 +9,15 @@ use pcs_domain::storage::ProviderLocator;
 use pcs_domain::AssetId;
 use pcs_infra_localdisk::locator::Locator;
 use pcs_infra_localdisk::provider::TRASH_DIR;
-use pcs_infra_localdisk::{
-    ChunkHook, IoHooks, LocalDiskConfig, LocalDiskProvider, NoHooks, RootKind,
-};
+use pcs_infra_localdisk::{LocalDiskConfig, LocalDiskProvider, NoHooks, RootKind};
 use pcs_ports::*;
 use pcs_testkit::{block_on, ScriptedFailpoints, TestDir};
 use std::collections::BTreeMap;
-use std::io::{ErrorKind, Write};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
-type Race = Option<(&'static str, PathBuf, Vec<u8>)>;
-
-#[derive(Debug, Default)]
-struct Hooks {
-    race: Mutex<Race>,
-    fail: Mutex<Option<&'static str>>,
-    cross: AtomicBool,
-}
-
-impl Hooks {
-    /// At `point`, "another process" creates `path` with `bytes` (create-new, like a real writer).
-    fn arm_race(&self, point: &'static str, path: PathBuf, bytes: &[u8]) {
-        *self.race.lock().unwrap() = Some((point, path, bytes.to_vec()));
-    }
-    fn fail_once(&self, point: &'static str) {
-        *self.fail.lock().unwrap() = Some(point);
-    }
-    fn cross_volume(&self, on: bool) {
-        self.cross.store(on, Ordering::SeqCst);
-    }
-}
-
-impl ChunkHook for Hooks {}
-impl IoHooks for Hooks {
-    fn inject(&self, point: &'static str) -> Option<std::io::Error> {
-        let fire = {
-            let mut g = self.race.lock().unwrap();
-            if g.as_ref().is_some_and(|(p, _, _)| *p == point) {
-                g.take()
-            } else {
-                None
-            }
-        };
-        if let Some((_, path, bytes)) = fire {
-            let mut f = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(path)
-                .unwrap();
-            f.write_all(&bytes).unwrap();
-            f.sync_all().unwrap();
-        }
-        {
-            let mut g = self.fail.lock().unwrap();
-            if *g == Some(point) {
-                *g = None;
-                return Some(std::io::Error::other("injected failure"));
-            }
-        }
-        (point == "ld.move.rename" && self.cross.load(Ordering::SeqCst))
-            .then(|| ErrorKind::CrossesDevices.into())
-    }
-}
+/// The shared race hooks (`tests/common`).
+type Hooks = RaceHooks;
 
 fn hints() -> ObjectHints {
     ObjectHints {

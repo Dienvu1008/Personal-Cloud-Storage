@@ -9,11 +9,13 @@ use pcs_testkit::{block_on, ScriptedFailpoints, TestDir};
 use std::sync::Arc;
 
 /// Every put failpoint in order, and whether the object is committed when the crash happens.
-const PUT_POINTS: [(&str, bool); 5] = [
+const PUT_POINTS: [(&str, bool); 6] = [
     ("ld.put.after_temp_write", false),
     ("ld.put.after_temp_fsync", false),
     ("ld.put.after_sidecar", false),
     ("ld.put.before_commit", false),
+    // The object is published (a hard link) but its temporary name is not removed yet.
+    ("ld.put.after_link", true),
     ("ld.put.after_commit", true),
 ];
 
@@ -46,7 +48,13 @@ fn l11_at8_crash_at_each_put_step_then_recover() {
         let found = block_on(p.find_by_marker("crash".into(), ctx("f"))).unwrap();
         let listed = list_all(&p, 10);
         if committed {
-            assert_eq!(report.removed_temp_files, 0, "{point}");
+            // A crash right after the link leaves the `.part` name, which recovery removes.
+            // The committed object is a separate name for the same data and is kept.
+            assert_eq!(
+                report.removed_temp_files,
+                usize::from(point == "ld.put.after_link"),
+                "{point}"
+            );
             assert_eq!(report.removed_uncommitted_sidecars, 0, "{point}");
             assert_eq!(found.len(), 1, "{point}: complete object visible");
             let temp = dir.path().join("back.tmp");

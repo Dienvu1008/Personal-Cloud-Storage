@@ -643,9 +643,12 @@ fn put_blocking(sh: &Shared, req: PutRequest, ctx: &OpContext) -> PResult<PutOut
             "object id already stored".into(),
         )));
     }
-    fs::rename(&tmp_meta, &final_meta)
-        .map_err(io_err)
+    // No-replace publication (M3.0, as in M2.6a): a sidecar another process created after the
+    // check above stays untouched and the put fails with `Collision`.
+    link_no_replace(sh, "ld.put.sidecar.publish", &tmp_meta, &final_meta)
+        .map_err(publish_error)
         .map_err(cleanup)?;
+    remove_quietly(&tmp_meta);
     fp(ctx, "ld.put.after_sidecar")?;
 
     // Last point at which cancellation is honored (CN-4).
@@ -660,11 +663,17 @@ fn put_blocking(sh: &Shared, req: PutRequest, ctx: &OpContext) -> PResult<PutOut
         )));
     }
     fp(ctx, "ld.put.before_commit")?;
-    // COMMIT POINT: the object becomes visible with this rename. No `Cancelled` after it.
-    if let Err(e) = fs::rename(&tmp_obj, &final_obj) {
+    // COMMIT POINT: the object becomes visible when this hard link is created. It cannot replace an
+    // existing object (an object another process created after the check is never touched). The
+    // sidecar written above is ours, so it is removed again on failure. No `Cancelled` after it.
+    if let Err(e) = link_no_replace(sh, "ld.put.publish", &tmp_obj, &final_obj) {
         remove_quietly(&final_meta);
-        return Err(cleanup(io_err(e)));
+        return Err(cleanup(publish_error(e)));
     }
+    fp(ctx, "ld.put.after_link")?;
+    // The temporary name is no longer needed. A crash before this leaves a `.part` file that the
+    // recovery scan removes, while the committed object stays.
+    remove_quietly(&tmp_obj);
     fp(ctx, "ld.put.after_commit")?;
     Ok(PutOutcome::Stored {
         locator: Locator::Managed(id).encode(),

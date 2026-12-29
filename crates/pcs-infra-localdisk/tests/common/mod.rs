@@ -283,6 +283,64 @@ impl IoHooks for TestHooks {
     }
 }
 
+type Race = Option<(&'static str, PathBuf, Vec<u8>)>;
+
+/// Hooks for deterministic race tests. At a named point, "another process" creates a file
+/// (create-new, like a real writer), or an injected failure is returned, or every rename reports
+/// "not same device". The file operations around the hook are real.
+#[derive(Debug, Default)]
+pub struct RaceHooks {
+    race: Mutex<Race>,
+    fail: Mutex<Option<&'static str>>,
+    cross: std::sync::atomic::AtomicBool,
+}
+
+impl RaceHooks {
+    /// At `point`, another process creates `path` with `bytes`.
+    pub fn arm_race(&self, point: &'static str, path: PathBuf, bytes: &[u8]) {
+        *self.race.lock().unwrap_or_else(|e| e.into_inner()) = Some((point, path, bytes.to_vec()));
+    }
+    pub fn fail_once(&self, point: &'static str) {
+        *self.fail.lock().unwrap_or_else(|e| e.into_inner()) = Some(point);
+    }
+    pub fn cross_volume(&self, on: bool) {
+        self.cross.store(on, Ordering::SeqCst);
+    }
+}
+
+impl ChunkHook for RaceHooks {}
+impl IoHooks for RaceHooks {
+    fn inject(&self, point: &'static str) -> Option<std::io::Error> {
+        use std::io::Write;
+        let fire = {
+            let mut g = self.race.lock().unwrap_or_else(|e| e.into_inner());
+            if g.as_ref().is_some_and(|(p, _, _)| *p == point) {
+                g.take()
+            } else {
+                None
+            }
+        };
+        if let Some((_, path, bytes)) = fire {
+            let mut f = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(path)
+                .unwrap_or_else(|e| panic!("race hook: {e}"));
+            f.write_all(&bytes).unwrap_or_else(|e| panic!("{e}"));
+            f.sync_all().unwrap_or_else(|e| panic!("{e}"));
+        }
+        {
+            let mut g = self.fail.lock().unwrap_or_else(|e| e.into_inner());
+            if *g == Some(point) {
+                *g = None;
+                return Some(std::io::Error::other("injected failure"));
+            }
+        }
+        (point == "ld.move.rename" && self.cross.load(Ordering::SeqCst))
+            .then(|| std::io::ErrorKind::CrossesDevices.into())
+    }
+}
+
 /// Failpoints that request cancellation of `token` when `point` is reached, without crashing.
 #[derive(Debug)]
 pub struct CancelAt {

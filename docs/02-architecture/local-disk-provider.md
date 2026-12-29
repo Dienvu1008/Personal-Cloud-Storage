@@ -34,9 +34,11 @@ Names that are not valid Unicode on disk cannot be represented and are **reporte
 2. Create `.pcs-tmp/<object id>.part` with create-new semantics (never overwrite).
 3. Stream from the source in 1 MiB chunks. Update SHA-256 while writing. Check cancellation between chunks.
 4. `sync_all` the temp file. Compare the size with the expected size.
-5. Write the sidecar `<object id>.meta.pcs.part` (marker, size, payload hash, optional clear hints), `sync_all`, rename into place.
-6. **Commit point:** rename `.part` to `objects/xx/<object id>.obj` (same volume by construction).
+5. Write the sidecar `<object id>.meta.pcs.part` (marker, size, payload hash, optional clear hints), `sync_all`, publish it as `<object id>.meta.pcs` with a **no-replace hard link** (section 5.2), then remove the `.part` name.
+6. **Commit point:** publish `.part` as `objects/xx/<object id>.obj` with a no-replace hard link (same volume by construction), then remove the `.part` name. An object or sidecar another process created after the existence check is never replaced: the put fails with `Collision`, removes the sidecar it wrote, and leaves the other file unchanged (M3.0).
 7. Return `Stored`.
+
+A crash after the link and before the `.part` name is removed leaves a committed object and a `.part` leftover. Recovery removes the leftover and keeps the object.
 
 Recovery scan on provider open: `.part` files are removed (PCS-owned temporary data). A sidecar without its object is removed. An object without a sidecar is reported as `orphan object` and kept. `find_by_marker` returns only objects whose final file and sidecar both exist and agree on size.
 
