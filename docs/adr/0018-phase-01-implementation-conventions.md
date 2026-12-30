@@ -139,7 +139,7 @@ Legend for "Blocks": the first milestone that cannot proceed without your decisi
 | **Architectural impact** | Hidden behind the `Store` port. Changing it touches only `pcs-infra-sqlite`. |
 | **Security and recovery impact** | A single writer keeps the single-writer rule (INV-30) simple to prove. |
 | **Performance and build** | Concurrent UI reads serialize on one connection. Measured listing latency in S-05 was well below 1 ms per page, so this is unlikely to matter at Phase 01 scale. |
-| **Blocks** | Nothing. Revisit in M3 |
+| **M3.6 measurement** | Reader waits under engine load: p99 10.3 ms with 4 readers, 30.2 ms with 16 tight-loop readers. Threshold fixed before the run: 16 ms. **Recommendation: keep one writer and one reader, revisit when a measured p99 read wait exceeds 16 ms.** Awaiting your approval. See [m3.6](../evidence/step7/m3.6-headless-scale-contention.md) |`n| **Blocks** | Nothing. Revisit in M3 |
 
 ### C-9 Passphrase slot and encrypted manifest
 

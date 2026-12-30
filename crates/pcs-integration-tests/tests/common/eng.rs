@@ -3,7 +3,7 @@ use super::*;
 use pcs_application::transfer::*;
 use pcs_domain::enums::*;
 use pcs_domain::transfer::TransferJob;
-use pcs_domain::{AssetId, JobId, StorageObjectId};
+use pcs_domain::{AccountId, AssetId, JobId, ProviderId, StorageObjectId};
 use pcs_infra_localdisk::{LocalDiskConfig, LocalDiskFiles, LocalDiskProvider, RootKind};
 use pcs_ports::*;
 use pcs_testkit::*;
@@ -187,4 +187,39 @@ impl W {
         .unwrap();
         std::fs::read(temp).unwrap()
     }
+}
+
+// ---- more than one provider (M3.5, M3.6)
+pub fn pid(n: u8) -> ProviderId {
+    ProviderId::from_bytes([0xB0 + n; 16])
+}
+
+pub fn add_row(w: &W, p: ProviderId, n: u8) {
+    with_write(&w.cat.store, |r| {
+        super::insert_provider_row(r, w.cat.owner, AccountId::from_bytes([0xB8 + n; 16]), p)
+    })
+    .unwrap();
+}
+
+/// A second Local Disk managed root as provider 1.
+pub fn add_disk(w: &W) -> ProviderId {
+    let p = pid(1);
+    add_row(w, p, 1);
+    let (prov, _) = LocalDiskProvider::open(
+        &w.work.path().join("root2"),
+        RootKind::Managed,
+        LocalDiskConfig::default(),
+        w.hook.clone(),
+    )
+    .unwrap();
+    w.registry.add(p, Arc::new(prov));
+    p
+}
+
+/// A second scripted fake as provider 1.
+pub fn add_fake(w: &W) -> (ProviderId, Arc<FakeProvider>) {
+    let (p, f) = (pid(1), Arc::new(FakeProvider::new()));
+    add_row(w, p, 1);
+    w.registry.add(p, f.clone());
+    (p, f)
 }

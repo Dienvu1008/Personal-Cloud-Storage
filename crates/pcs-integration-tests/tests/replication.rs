@@ -9,46 +9,11 @@ use pcs_application::transfer::*;
 use pcs_domain::delete::Confirmation;
 use pcs_domain::enums::*;
 use pcs_domain::storage::StorageObject;
-use pcs_domain::{AccountId, JobId, ProviderId, StorageObjectId};
-use pcs_infra_localdisk::{LocalDiskConfig, LocalDiskProvider, RootKind};
+use pcs_domain::{JobId, ProviderId, StorageObjectId};
 use pcs_ports::*;
 use pcs_testkit::*;
 use std::path::PathBuf;
 use std::sync::Arc;
-
-fn pid(n: u8) -> ProviderId {
-    ProviderId::from_bytes([0xB0 + n; 16])
-}
-
-fn add_row(w: &W, p: ProviderId, n: u8) {
-    with_write(&w.cat.store, |r| {
-        common::insert_provider_row(r, w.cat.owner, AccountId::from_bytes([0xB8 + n; 16]), p)
-    })
-    .unwrap();
-}
-
-/// A second Local Disk managed root as provider 1.
-fn add_disk(w: &W) -> ProviderId {
-    let p = pid(1);
-    add_row(w, p, 1);
-    let (prov, _) = LocalDiskProvider::open(
-        &w.work.path().join("root2"),
-        RootKind::Managed,
-        LocalDiskConfig::default(),
-        w.hook.clone(),
-    )
-    .unwrap();
-    w.registry.add(p, Arc::new(prov));
-    p
-}
-
-/// A second scripted fake as provider 1.
-fn add_fake(w: &W) -> (ProviderId, Arc<FakeProvider>) {
-    let (p, f) = (pid(1), Arc::new(FakeProvider::new()));
-    add_row(w, p, 1);
-    w.registry.add(p, f.clone());
-    (p, f)
-}
 
 fn temp_dir(w: &W) -> PathBuf {
     let d = w.work.path().join("tmp");
