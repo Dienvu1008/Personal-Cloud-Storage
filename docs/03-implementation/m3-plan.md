@@ -1,6 +1,6 @@
 # M3 Plan: Application Services and Transfer Engine
 
-Status: **Approved, decisions E-1 to E-12 all accepted as recommended.** M3.0, M3.1 and M3.2 are done (evidence in `docs/evidence/step7/`). M3.3 to M3.6 have not started. Each sub-checkpoint ends with the full gate and its own commit.
+Status: **Approved, decisions E-1 to E-12 all accepted as recommended.** M3.0 to M3.3 are done (evidence in `docs/evidence/step7/`). M3.4 to M3.6 have not started. Each sub-checkpoint ends with the full gate and its own commit.
 
 Scope: the catalog use cases and the transfer engine of Phase 01, in `pcs-application`, tested end to end with real SQLite and real Local Disk roots (the `pcs-integration-tests` crate) plus the deterministic `FakeProvider` for faults. Designs it implements: [ADR-0011](../adr/0011-transfer-state-machine-and-background-execution.md) (state model, guards G-1 to G-8, recovery table), [provider-contract.md](../02-architecture/provider-contract.md) (CC-1 orchestration limits, error classes), [local-disk-provider.md](../02-architecture/local-disk-provider.md) sections 5 and 7, [data-model.md](../02-architecture/data-model.md), [invariants.md](../00-governance/invariants.md).
 
@@ -83,7 +83,7 @@ Each ends with the full gate, an evidence file in `docs/evidence/step7/`, and it
 | M3.0 | Foundations: `LocalFiles` port and Local Disk implementation, id generator and system clock (E-2, E-3), `PlatformExecution` port, `Diagnostics` port, testkit extensions (advancing clock, driver, scripted provider faults), `put` no-replace publication (E-10) | New ports have tests. The hardened `put` has race tests like M2.6a. Gate green |
 | M3.1 | Catalog use cases: folders, entries, rename, move, reference copy | CU-1 to CU-9 pass |
 | M3.2 | Delete planner, logical delete and restore, physical trash, restore and purge with the last-valid-copy check | DX-1 to DX-10 pass. **T-1 closed** |
-| M3.3 | Transfer engine core: jobs, scheduler, leases, preflight, upload, download, verify, retry, cancel, pause, suspend, limits, progress | EN-1 to EN-15 pass |
+| M3.3 | Transfer engine core: jobs, scheduler, leases, preflight, upload, download, verify, retry, cancel, pause, suspend, limits, progress | EN-1 to EN-15 pass (done, [evidence](../evidence/step7/m3.3-engine-core.md)) |
 | M3.4 | Reliability: write-ahead intent, unknown outcomes, reconciliation, startup recovery, kill matrix | RR-1 to RR-8 pass |
 | M3.5 | Replication to a second provider, multi-copy last-copy rules (E-8) | RE-1 to RE-4 pass |
 | M3.6 | Headless run, 4 GiB through the engine, SQLite contention measurement, M3 report | Section 5 criteria met |

@@ -60,16 +60,27 @@ pub struct TransferJob {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum JobEvent {
-    Schedule { lease: Lease },
+    Schedule {
+        lease: Lease,
+    },
     PreflightOk,
     SkipToVerify,
-    PermanentError { code: String },
+    PermanentError {
+        code: String,
+    },
     ProviderBegan,
     ProviderStored,
     VerifyOk,
-    VerifyMismatch { code: String },
-    TransientError { code: String, retry_at: Millis },
-    RateLimited { retry_at: Millis },
+    VerifyMismatch {
+        code: String,
+    },
+    TransientError {
+        code: String,
+        retry_at: Millis,
+    },
+    RateLimited {
+        retry_at: Millis,
+    },
     ConnectionLost,
     Suspend(SuspendReason),
     Resume(SuspendReason),
@@ -79,10 +90,18 @@ pub enum JobEvent {
     CancelDone,
     Exhaust,
     RecoverStaleLease,
-    ReconcileStart { lease: Lease },
+    ReconcileStart {
+        lease: Lease,
+    },
     ReconcileFound,
     ReconcileAbsent,
     ReconcileDuplicate,
+    /// The provider call ended with a definite error: by contract an `Err` from `put` means nothing
+    /// was created, so the in-flight mark is cleared and the usual error events apply (M3.3).
+    ProviderRejected,
+    /// The provider answered `PutOutcome::Unknown`: the call may have created the object. The job
+    /// waits for reconciliation and cannot be retried before it is done (G-1) (M3.3).
+    OutcomeUnknown,
 }
 
 pub fn idempotency_key(op: Operation, asset: AssetId, version: u32, other: &str) -> String {
@@ -398,6 +417,8 @@ impl TransferJob {
                     j.exec = Exec::Suspended;
                     j.suspend_reasons = r.bit();
                     j.lease = None;
+                    // A suspension is not a failure: the interrupted attempt is not counted.
+                    j.attempt = j.attempt.saturating_sub(1);
                     if self.in_flight_upload() {
                         j.reconciliation = Reconciliation::Required;
                     }
@@ -413,11 +434,36 @@ impl TransferJob {
                     j.exec = Exec::Runnable;
                 }
             }
-            E::UserPause => {
-                if !(active && self.exec == Exec::Runnable) {
+            E::UserPause => match self.exec {
+                Exec::Runnable if active => j.exec = Exec::Paused,
+                // Pausing a running job stops its attempt (M3.3, decision E-6): the work restarts
+                // from the beginning on resume. The interrupted attempt is not a failure and is not
+                // counted. An upload that might have created the object waits for reconciliation.
+                Exec::Running if active => {
+                    j.phase = Phase::Queued;
+                    j.exec = Exec::Paused;
+                    j.lease = None;
+                    j.attempt = j.attempt.saturating_sub(1);
+                    if self.in_flight_upload() {
+                        j.reconciliation = Reconciliation::Required;
+                    }
+                }
+                _ => return self.illegal(&ev),
+            },
+            E::ProviderRejected => {
+                if !(running && self.phase == Phase::Transferring && self.in_flight_upload()) {
                     return self.illegal(&ev);
                 }
-                j.exec = Exec::Paused;
+                j.remote_outcome = RemoteOutcome::NotStarted;
+            }
+            E::OutcomeUnknown => {
+                if !(running && self.phase == Phase::Transferring && self.in_flight_upload()) {
+                    return self.illegal(&ev);
+                }
+                j.phase = Phase::Queued;
+                j.exec = Exec::Runnable;
+                j.lease = None;
+                j.reconciliation = Reconciliation::Required;
             }
             E::UserResume => {
                 if !(active && self.exec == Exec::Paused) {
@@ -689,6 +735,90 @@ mod tests {
         assert_eq!(j.exec, Exec::Runnable);
     }
 
+    #[test]
+    fn m3_3_events_keep_the_guards() {
+        // A definite provider error clears the in-flight mark so the ordinary retry events apply.
+        let j = step(&upload(), JobEvent::Schedule { lease: lease(100) }, 1);
+        let j = step(&j, JobEvent::PreflightOk, 2);
+        let in_flight = step(&j, JobEvent::ProviderBegan, 3);
+        assert!(
+            in_flight
+                .apply(
+                    JobEvent::TransientError {
+                        code: "x".into(),
+                        retry_at: 9
+                    },
+                    4
+                )
+                .is_err(),
+            "G-4/G-1: no retry while in flight"
+        );
+        let rejected = step(&in_flight, JobEvent::ProviderRejected, 4);
+        assert_eq!(rejected.remote_outcome, RemoteOutcome::NotStarted);
+        let retry = step(
+            &rejected,
+            JobEvent::TransientError {
+                code: "x".into(),
+                retry_at: 9,
+            },
+            5,
+        );
+        assert_eq!(
+            (retry.exec, retry.phase, retry.next_attempt_at),
+            (Exec::Runnable, Phase::Queued, Some(9))
+        );
+        assert!(
+            j.apply(JobEvent::ProviderRejected, 4).is_err(),
+            "only while in flight"
+        );
+
+        // An unknown outcome parks the job for reconciliation and blocks scheduling (G-1).
+        let unknown = step(&in_flight, JobEvent::OutcomeUnknown, 4);
+        assert_eq!(
+            (
+                unknown.exec,
+                unknown.reconciliation,
+                unknown.lease.is_none()
+            ),
+            (Exec::Runnable, Reconciliation::Required, true)
+        );
+        assert!(
+            unknown
+                .apply(JobEvent::Schedule { lease: lease(200) }, 10)
+                .is_err(),
+            "no blind retry"
+        );
+        assert!(unknown
+            .apply(JobEvent::PermanentError { code: "x".into() }, 10)
+            .is_err());
+        assert!(j.apply(JobEvent::OutcomeUnknown, 4).is_err());
+
+        // Pausing a running job stops the attempt without counting it. Resuming makes it runnable.
+        let paused = step(&j, JobEvent::UserPause, 3);
+        assert_eq!(
+            (
+                paused.exec,
+                paused.phase,
+                paused.attempt,
+                paused.lease.is_none()
+            ),
+            (Exec::Paused, Phase::Queued, 0, true)
+        );
+        let resumed = step(&paused, JobEvent::UserResume, 4);
+        let again = step(&resumed, JobEvent::Schedule { lease: lease(100) }, 5);
+        assert_eq!(again.attempt, 1);
+        // A paused in-flight upload cannot restart before reconciliation.
+        let paused_in_flight = step(&in_flight, JobEvent::UserPause, 4);
+        assert_eq!(paused_in_flight.reconciliation, Reconciliation::Required);
+        let resumed = step(&paused_in_flight, JobEvent::UserResume, 5);
+        assert!(resumed
+            .apply(JobEvent::Schedule { lease: lease(100) }, 6)
+            .is_err());
+        // A system suspension of a running job is not a failed attempt either.
+        let suspended = step(&j, JobEvent::Suspend(SuspendReason::AppBackgrounded), 3);
+        assert_eq!(suspended.attempt, 0);
+    }
+
     /// Model-based test: random events never produce an invalid state and never complete an upload unconfirmed.
     #[test]
     fn random_event_sequences_keep_every_guard() {
@@ -730,7 +860,9 @@ mod tests {
                 },
                 20 => JobEvent::ReconcileFound,
                 21 => JobEvent::ReconcileAbsent,
-                _ => JobEvent::ReconcileDuplicate,
+                22 => JobEvent::ReconcileDuplicate,
+                23 => JobEvent::ProviderRejected,
+                _ => JobEvent::OutcomeUnknown,
             }
         };
         let (mut accepted, mut rejected) = (0u32, 0u32);
@@ -739,7 +871,7 @@ mod tests {
             let mut now = 0;
             for _ in 0..120 {
                 now += 7;
-                let e = events(rnd(23), now);
+                let e = events(rnd(25), now);
                 match j.apply(e, now) {
                     Ok(n) => {
                         n.validate().unwrap();

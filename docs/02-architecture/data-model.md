@@ -225,7 +225,7 @@ Kinds:
 | `REMOTE_DUPLICATE` | More than one remote object carries the same marker or the same asset id and version | Open the conflict. Never delete any. |
 | `LOCAL_MODIFIED` | The local source changed after upload | Bump asset version only through the user's choice. |
 | `LOCAL_MISSING` | A Local Disk object is gone | Mark `MISSING`. |
-| `UPLOAD_OUTCOME_UNKNOWN` | Crash or timeout before the result was recorded | Reconcile via marker. |
+| `UPLOAD_OUTCOME_UNKNOWN` | Crash or timeout before the result was recorded | Reconcile via marker. (M3.3: an upload job stores its **source file path** in `target_path`, `target_object_id` is allocated at enqueue, and the marker is `pcs-up-<job id hex>`, the same for every retry.) |
 | `KEY_UNAVAILABLE` | Encrypted object, key not present | Block reads. No data change. |
 | `METADATA_DIVERGENCE` | Reserved for a future sync transport | Not used in the MVP. |
 | `ORPHAN_REMOTE` | A remote object carries a PCS marker but no catalog row | Offer adopt or ignore. |

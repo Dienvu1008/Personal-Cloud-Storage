@@ -99,6 +99,9 @@ Anything else is rejected by the validity predicate. A property test generates r
 | `ReconcileAbsent` | `remote_outcome = CONFIRMED_ABSENT`, reconciliation DONE. Next attempt reuses the **same marker** |
 | `ReconcileDuplicate` | `DUPLICATE_FOUND`, conflict opened, job FAILED with the conflict id. Nothing deleted |
 | `AttemptsExhausted` | failure = EXHAUSTED, lifecycle FAILED |
+| `ProviderRejected` (M3.3) | A definite provider error ended an upload attempt that was marked `IN_FLIGHT`. By the contract (provider-contract CN-8) nothing was created, so `remote_outcome = NOT_STARTED`. The usual error event follows |
+| `OutcomeUnknown` (M3.3) | `put` answered `PutOutcome::Unknown`. Job becomes RUNNABLE with `reconciliation = REQUIRED`, no lease. Guard G-1 then blocks scheduling until reconciled |
+| `UserPause` from RUNNING (M3.3) | Decision E-6: the attempt stops and is refunded. Resume restarts from byte 0 (after reconciliation if the upload was in flight). `Suspend` from RUNNING refunds the attempt too |
 
 Every transition is persisted with its event in `transfer_events` (append-only) for diagnostics and tests.
 

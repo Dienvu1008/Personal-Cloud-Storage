@@ -85,6 +85,7 @@ pub struct OpContext {
 | CN-4 | **A provider never returns `Cancelled` after its commit point.** If the object became visible (the final rename completed), the result is `Stored`. If the provider cannot tell, the result is `PutOutcome::Unknown` (orchestration must reconcile, ADR-0011 guard G-1). |
 | CN-5 | A cancelled `get` leaves at most a partial temporary file at the caller's path. The caller deletes it. It is never renamed into place (INV-09). |
 | CN-6 | `trash`, `restore` and `purge` are short and transactional. Once started they run to a consistent state (journaled, see local-disk-provider.md) before honoring cancellation. |
+| CN-8 | **An `Err` from `put` is definite: nothing was created.** Only `PutOutcome::Unknown` means "maybe created". An adapter that cannot tell (a timeout after the request was sent, a lost connection after the last byte) must return `Unknown`, never `Err`. The engine relies on this to clear the in-flight mark after an `Err` (ADR-0011 `ProviderRejected`). Telegram adapters must map every ambiguous failure to `Unknown` |
 
 ## 6. Progress, checkpoints and resume
 
