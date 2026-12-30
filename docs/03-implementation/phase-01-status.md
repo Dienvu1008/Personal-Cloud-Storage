@@ -2,7 +2,7 @@
 
 **Phase 01 is NOT complete.** This document tracks progress by milestone. A milestone is complete only when its acceptance criteria are verified, with the evidence recorded in `docs/evidence/step5/`.
 
-Current state: **M1 and M2 accepted** (M2 closed after the corrective checkpoint M2.6a, commit `fb5259d`; [M2 report](../evidence/step6/m2.6-large-file-and-m2-report.md)). **M3 is in progress** ([m3-plan.md](m3-plan.md), decisions E-1 to E-12 approved). M3.0 to M3.3 are done. M3.4 to M3.6 are not started.
+Current state: **M1 and M2 accepted** (M2 closed after the corrective checkpoint M2.6a, commit `fb5259d`; [M2 report](../evidence/step6/m2.6-large-file-and-m2-report.md)). **M3 is in progress** ([m3-plan.md](m3-plan.md), decisions E-1 to E-12 approved). M3.0 to M3.4 are done. M3.5 and M3.6 are not started.
 
 ## 1. Milestones (your Step 5 instruction)
 
@@ -10,7 +10,7 @@ Current state: **M1 and M2 accepted** (M2 closed after the corrective checkpoint
 |---|---|---|
 | **M1** Foundation stabilization | Workspace, domain, ports, SQLite, formatting, lint, dependency boundaries, build configuration | **Checkpoint reached.** See section 3 |
 | M2 | Local Disk provider | **Implemented, awaiting review.** Acceptance criteria M2-A1 to M2-A8 assessed in the [M2 report](../evidence/step6/m2.6-large-file-and-m2-report.md). Evidence per sub-checkpoint in `docs/evidence/step6/` |
-| M3 | Application services and transfer engine | **In progress.** Plan and decisions E-1 to E-12 approved. M3.0 (foundations, `put` hardening) and M3.1 (catalog use cases, plus an M2.5 import name-collision fix) done: [m3.0a](../evidence/step7/m3.0a-put-no-replace.md), [m3.0](../evidence/step7/m3.0-foundations.md), [m3.1](../evidence/step7/m3.1-catalog-use-cases.md). M3.2 (delete planning, logical delete, physical trash, restore and purge, crash recovery; closes T-1) done: [m3.2](../evidence/step7/m3.2-delete.md). M3.3 (transfer engine core, EN-1 to EN-15) done: [m3.3](../evidence/step7/m3.3-engine-core.md). Next: M3.4 reliability. See [m3-plan.md](m3-plan.md) |
+| M3 | Application services and transfer engine | **In progress.** Plan and decisions E-1 to E-12 approved. M3.0 (foundations, `put` hardening) and M3.1 (catalog use cases, plus an M2.5 import name-collision fix) done: [m3.0a](../evidence/step7/m3.0a-put-no-replace.md), [m3.0](../evidence/step7/m3.0-foundations.md), [m3.1](../evidence/step7/m3.1-catalog-use-cases.md). M3.2 (delete planning, logical delete, physical trash, restore and purge, crash recovery; closes T-1) done: [m3.2](../evidence/step7/m3.2-delete.md). M3.3 (transfer engine core, EN-1 to EN-15) done: [m3.3](../evidence/step7/m3.3-engine-core.md). M3.4 (reliability, startup recovery, kill matrix, RR-1 to RR-8) done: [m3.4](../evidence/step7/m3.4-reliability.md). Next: M3.5 replication. See [m3-plan.md](m3-plan.md) |
 | M4 | Cryptography, key hierarchy, recovery manifest | Not started |
 | M5 | Flutter shell and Rust bridge | Not started |
 | M6 | Android CI and Phase 01 hardening | Not started |

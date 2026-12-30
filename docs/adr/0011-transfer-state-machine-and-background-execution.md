@@ -115,6 +115,10 @@ Before the scheduler starts, jobs with `ACTIVE` lifecycle and an expired lease a
 | Upload, `CONFIRMED_PRESENT` but not verified | Phase VERIFYING, RUNNABLE |
 | Download | Phase → QUEUED, resume the `.part` file if its length and checkpoint are valid, else delete it |
 | Verify | RUNNABLE |
+| Any operation, `CANCELLING` with a dead reconciler (M3.4) | Stays `CANCELLING`. The lease is dropped and `reconciliation` goes back to `REQUIRED`, so the reconciliation starts over and the cancellation ends after it (G-5) |
+| `PAUSED`, `SUSPENDED` (no worker) | Untouched |
+
+Which leases are stale (decision E-5): at **startup** every lease that the engine is not running itself is stale, because leases are per engine instance and no other instance can be alive on this database. During a **running** process only a lease that has expired is stale, and a job that this engine runs right now is never taken. Recovery changes job state only. It does not call a provider. The reconciliation that follows is an ordinary scheduler step, so a crash during recovery is harmless and recovery can be repeated.
 
 Orphaned temp files are listed in `temp_paths_json` and removed by a cleanup pass.
 

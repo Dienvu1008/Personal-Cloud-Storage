@@ -20,7 +20,9 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+mod recover;
 mod run;
+pub use recover::{RecoveryMode, RecoveryReport};
 pub use run::RunOutcome;
 
 /// Policy knobs. The defaults are the constants of ADR-0011 (decision E-9).

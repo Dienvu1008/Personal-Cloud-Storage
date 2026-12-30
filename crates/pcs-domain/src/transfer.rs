@@ -496,13 +496,17 @@ impl TransferJob {
             }
             E::RecoverStaleLease => {
                 let expired = self.lease.as_ref().is_some_and(|l| l.expires_at <= now);
-                if !(running && expired) {
+                let cancelling = active && self.exec == Exec::Cancelling;
+                if !((running || cancelling) && expired) {
                     return self.illegal(&ev);
                 }
-                j.phase = Phase::Queued;
-                j.exec = Exec::Runnable;
+                // A cancelling job stays cancelling: only its dead worker is replaced (M3.4).
+                if !cancelling {
+                    j.phase = Phase::Queued;
+                    j.exec = Exec::Runnable;
+                }
                 j.lease = None;
-                if self.in_flight_upload() {
+                if self.in_flight_upload() || self.reconciliation == Reconciliation::Running {
                     j.reconciliation = Reconciliation::Required;
                 }
             }
@@ -735,6 +739,34 @@ mod tests {
         assert_eq!(j.exec, Exec::Runnable);
     }
 
+    #[test]
+    fn m3_4_a_cancelling_job_whose_reconciler_died_is_recovered_in_place() {
+        let j = step(&upload(), JobEvent::Schedule { lease: lease(100) }, 1);
+        let j = step(&j, JobEvent::PreflightOk, 2);
+        let j = step(&j, JobEvent::ProviderBegan, 3);
+        let j = step(&j, JobEvent::UserCancel, 4);
+        let j = step(&j, JobEvent::ReconcileStart { lease: lease(100) }, 5);
+        assert_eq!(
+            (j.exec, j.reconciliation),
+            (Exec::Cancelling, Reconciliation::Running)
+        );
+        assert!(
+            j.apply(JobEvent::RecoverStaleLease, 99).is_err(),
+            "a lease that has not expired is never taken"
+        );
+        let r = step(&j, JobEvent::RecoverStaleLease, 100);
+        assert_eq!(
+            (r.exec, r.reconciliation, r.lease.is_none()),
+            (Exec::Cancelling, Reconciliation::Required, true),
+            "it keeps cancelling and the reconciliation starts over"
+        );
+        assert!(r.validate().is_ok());
+        // It cannot finish while the outcome is unknown, and a new reconciliation is allowed.
+        assert!(r.apply(JobEvent::CancelDone, 101).is_err());
+        assert!(r
+            .apply(JobEvent::ReconcileStart { lease: lease(300) }, 101)
+            .is_ok());
+    }
     #[test]
     fn m3_3_events_keep_the_guards() {
         // A definite provider error clears the in-flight mark so the ordinary retry events apply.

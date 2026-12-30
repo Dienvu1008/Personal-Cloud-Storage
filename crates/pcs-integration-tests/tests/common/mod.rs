@@ -1,5 +1,6 @@
 //! Real SQLite catalog plus a real Local Disk user-directory root, wired to the import use case.
 #![allow(dead_code)] // each test binary uses a different subset
+pub mod eng;
 
 use pcs_application::import::{
     import_directory, ImportDeps, ImportError, ImportReport, ImportTarget, RescanMode,

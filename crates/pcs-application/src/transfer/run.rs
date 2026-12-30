@@ -1,4 +1,4 @@
-﻿//! The transfer engine, part 2: running one job (M3.3).
+//! The transfer engine, part 2: running one job (M3.3).
 //!
 //! Rules every path follows (INV-12, INV-22, INV-23, INV-32):
 //! - the state machine of `pcs-domain` decides every state change, and each change is one short
@@ -116,7 +116,7 @@ fn outcome_of(j: &TransferJob) -> RunOutcome {
     }
 }
 
-fn temp_of(target: &str) -> String {
+pub(super) fn temp_of(target: &str) -> String {
     format!("{target}.pcs-part")
 }
 
@@ -521,6 +521,7 @@ impl Engine {
         if let Err(o) = self.advance(env, id, JobEvent::PreflightOk, &ctx).await? {
             return Ok(o);
         }
+        fp(&ctx, "eng.upload.after_preflight")?;
 
         // Intent: the pending object and the in-flight mark, in one transaction, before the call.
         let now = env.clock.now_ms();
@@ -764,6 +765,7 @@ impl Engine {
         if let Err(o) = self.advance(env, id, JobEvent::PreflightOk, &ctx).await? {
             return Ok(o);
         }
+        fp(&ctx, "eng.download.after_preflight")?;
         let temp = PathBuf::from(temp_of(&target));
         // A temporary file left by an earlier attempt is ours (INV-09): start clean.
         env.files
@@ -951,6 +953,7 @@ impl Engine {
         progress: Arc<ProgressCell>,
     ) -> Result<RunOutcome, EngineError> {
         let id = job.job_id;
+        fp(&ctx, "eng.verify.after_start")?;
         let Some(object_id) = job.source_object_id else {
             return self.permanent(env, id, "MALFORMED_JOB", &ctx).await;
         };
@@ -1112,6 +1115,7 @@ impl Engine {
             Err(e) => return Err(e.into()),
         };
         let cancelling = started.exec == Exec::Cancelling;
+        fp(&ctx, "eng.reconcile.after_start")?;
         let obj = with_read(env.store, |r| r.get_object(object_id))?
             .ok_or(EngineError::NotFound("storage object"))?;
         let asset = with_read(env.store, |r| r.get_asset(job.asset_id))?
