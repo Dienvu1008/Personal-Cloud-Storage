@@ -10,7 +10,7 @@ use crate::catalog::CatalogError;
 use crate::locks::ItemLocks;
 use pcs_domain::catalog::FileAsset;
 use pcs_domain::enums::{
-    AssetStatus, Exec, Lifecycle, ObjectState, Operation, Phase, Reconciliation,
+    AssetStatus, Exec, Lifecycle, ObjectState, Operation, Phase, Reconciliation, Verification,
 };
 use pcs_domain::transfer::{idempotency_key, JobEvent, Lease, SuspendReason, TransferJob};
 use pcs_domain::{AssetId, DomainError, JobId, Millis, OwnerId, ProviderId, StorageObjectId};
@@ -289,6 +289,16 @@ impl std::fmt::Debug for Engine {
     }
 }
 
+/// Where an upload's bytes come from.
+enum CopySource {
+    /// A local file, owned by the user.
+    File(PathBuf),
+    /// A stored copy on another provider, fetched into a temporary file in `temp_dir`.
+    Replica {
+        from: StorageObjectId,
+        temp_dir: PathBuf,
+    },
+}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EnqueueOutcome {
     Created(TransferJob),
@@ -452,19 +462,83 @@ impl Engine {
         source: PathBuf,
         priority: i32,
     ) -> Result<EnqueueOutcome, EngineError> {
-        let path = source
-            .to_str()
-            .ok_or(EngineError::Invalid("the source path is not valid Unicode"))?
-            .to_string();
+        self.enqueue_copy(env, asset, provider, CopySource::File(source), priority)
+    }
+
+    /// Queues a copy of a stored, verified object to another provider (M3.5, decision E-8). The
+    /// job is an upload whose source is a bounded temporary file in `temp_dir`: the copy is
+    /// fetched from the source provider into that file at the start of every attempt, uploaded,
+    /// read back and verified like any upload, and the file is removed when the job ends in any
+    /// way. The source object stays locked against delete operations while the job runs.
+    pub fn enqueue_replication(
+        &self,
+        env: &EngineEnv<'_>,
+        source_object: StorageObjectId,
+        destination: ProviderId,
+        temp_dir: PathBuf,
+        priority: i32,
+    ) -> Result<EnqueueOutcome, EngineError> {
+        let asset = with_read(env.store, |r| r.get_object(source_object))?
+            .ok_or(EngineError::NotFound("storage object"))?
+            .asset_id;
+        self.enqueue_copy(
+            env,
+            asset,
+            destination,
+            CopySource::Replica {
+                from: source_object,
+                temp_dir,
+            },
+            priority,
+        )
+    }
+
+    fn enqueue_copy(
+        &self,
+        env: &EngineEnv<'_>,
+        asset: AssetId,
+        provider: ProviderId,
+        source: CopySource,
+        priority: i32,
+    ) -> Result<EnqueueOutcome, EngineError> {
         let (job_id, object_id, now) = (
             JobId::from_bytes(env.ids.new_id()),
             StorageObjectId::from_bytes(env.ids.new_id()),
             env.clock.now_ms(),
         );
+        let (path, replica_of) = match &source {
+            CopySource::File(p) => (p.clone(), None),
+            CopySource::Replica { from, temp_dir } => (
+                temp_dir.join(format!("pcs-rep-{}.tmp", hex(&job_id.as_bytes()))),
+                Some(*from),
+            ),
+        };
+        let path = path
+            .to_str()
+            .ok_or(EngineError::Invalid("the source path is not valid Unicode"))?
+            .to_string();
         let job = with_read(env.store, |r| {
             let a = r.get_asset(asset)?.ok_or(EngineError::NotFound("asset"))?;
             if a.plaintext_hash.is_none() {
                 return Err(EngineError::Invalid("the asset has no recorded hash"));
+            }
+            if let Some(from) = replica_of {
+                let o = r
+                    .get_object(from)?
+                    .ok_or(EngineError::NotFound("storage object"))?;
+                if o.asset_version != a.version {
+                    return Err(EngineError::Invalid(
+                        "the copy belongs to an older version of the asset",
+                    ));
+                }
+                if o.state != ObjectState::Present || o.verification != Verification::VerifiedHash {
+                    return Err(EngineError::Invalid(
+                        "only a verified copy can be replicated",
+                    ));
+                }
+                if o.provider_id == provider {
+                    return Err(EngineError::AlreadyOnProvider);
+                }
             }
             r.get_provider(provider)?
                 .ok_or(EngineError::NotFound("provider"))?;
@@ -497,7 +571,7 @@ impl Engine {
                 asset,
                 a.version,
                 Some(provider),
-                None,
+                replica_of,
                 Some(object_id),
                 Some(path),
                 key,
@@ -623,7 +697,10 @@ impl Engine {
             return Ok(j); // `run_job` reconciles first, then ends the job
         }
         match transition(env, id, JobEvent::CancelDone) {
-            Ok(done) => Ok(done),
+            Ok(done) => {
+                self.remove_replica_temp(env, id);
+                Ok(done)
+            }
             Err(TransitionError::Illegal(_)) => load_job(env, id),
             Err(e) => Err(e.into()),
         }
@@ -827,6 +904,7 @@ impl Engine {
             match transition(env, *id, JobEvent::Exhaust) {
                 Ok(_) => {
                     self.abandon_intent(env, *id)?;
+                    self.remove_replica_temp(env, *id);
                     n += 1;
                 }
                 Err(TransitionError::Illegal(_)) => {}

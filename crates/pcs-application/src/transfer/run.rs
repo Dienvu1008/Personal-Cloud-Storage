@@ -12,7 +12,7 @@
 //!   paused meanwhile, and nothing found at a provider is ever deleted automatically.
 use super::*;
 use pcs_domain::conflict::Conflict;
-use pcs_domain::enums::{ConflictKind, ConflictState, RemoteOutcome, Verification};
+use pcs_domain::enums::{ConflictKind, ConflictState, EncryptionMode, RemoteOutcome, Verification};
 use pcs_domain::storage::StorageObject;
 use pcs_domain::ConflictId;
 
@@ -159,9 +159,21 @@ impl Engine {
     ) -> Result<RunOutcome, EngineError> {
         let outcome = self.run_job_inner(env, id, ctx).await?;
         self.abandon_intent(env, id)?;
+        self.remove_replica_temp(env, id);
         Ok(outcome)
     }
 
+    /// A replication's temporary file is removed as soon as its job has ended in any way (RE-4).
+    /// Best effort: a file that cannot be removed now is removed by the next attempt's cleanup or
+    /// is reported by the caller's own sweep of its temporary folder.
+    pub(crate) fn remove_replica_temp(&self, env: &EngineEnv<'_>, id: JobId) {
+        let Ok(j) = load_job(env, id) else { return };
+        if j.operation == Operation::Upload && j.source_object_id.is_some() && is_finished(&j) {
+            if let Some(t) = &j.target_path {
+                let _ = env.files.remove_file(std::path::Path::new(t));
+            }
+        }
+    }
     /// An upload that ended without ever creating its object leaves a pending storage object, the
     /// recorded intent. It is marked deleted so it is not mistaken for a copy in progress. A copy
     /// that exists (or may exist) at the provider is never touched here.
@@ -502,12 +514,17 @@ impl Engine {
         if !caps.put {
             return self.permanent(env, id, "UNSUPPORTED", &ctx).await;
         }
-        let src_len = match env.files.file_len(std::path::Path::new(&source)) {
-            Ok(n) => n,
-            Err(ProviderError::NotFound) => {
-                return self.permanent(env, id, "SOURCE_MISSING", &ctx).await
+        // A replication has no source file yet: it is fetched below, after the cheap checks.
+        let src_len = if job.source_object_id.is_some() {
+            asset.size_bytes
+        } else {
+            match env.files.file_len(std::path::Path::new(&source)) {
+                Ok(n) => n,
+                Err(ProviderError::NotFound) => {
+                    return self.permanent(env, id, "SOURCE_MISSING", &ctx).await
+                }
+                Err(e) => return self.on_provider_error(env, id, e, false, &ctx).await,
             }
-            Err(e) => return self.on_provider_error(env, id, e, false, &ctx).await,
         };
         if src_len != asset.size_bytes {
             return self.permanent(env, id, "SOURCE_CHANGED", &ctx).await;
@@ -517,6 +534,14 @@ impl Engine {
             .is_some_and(|limit| asset.size_bytes > limit)
         {
             return self.permanent(env, id, "TOO_LARGE", &ctx).await;
+        }
+        if let Some(from) = job.source_object_id {
+            if let Err(o) = self
+                .fetch_replica_source(env, id, from, provider_id, &source, &ctx, &progress)
+                .await?
+            {
+                return Ok(o);
+            }
         }
         if let Err(o) = self.advance(env, id, JobEvent::PreflightOk, &ctx).await? {
             return Ok(o);
@@ -629,6 +654,130 @@ impl Engine {
         }
     }
 
+    /// Replication: fetches the source copy into the job's temporary file and checks it against
+    /// the recorded hash. `Ok(Err(outcome))`: the job ended or was held here. Nothing is deleted
+    /// anywhere, a source that does not match is flagged with a conflict.
+    #[allow(clippy::too_many_arguments)]
+    async fn fetch_replica_source(
+        &self,
+        env: &EngineEnv<'_>,
+        id: JobId,
+        from: StorageObjectId,
+        destination: ProviderId,
+        temp: &str,
+        ctx: &OpContext,
+        progress: &ProgressCell,
+    ) -> Result<Result<(), RunOutcome>, EngineError> {
+        let Some(obj) = with_read(env.store, |r| r.get_object(from))? else {
+            return Ok(Err(self
+                .permanent(env, id, "SOURCE_UNAVAILABLE", ctx)
+                .await?));
+        };
+        // Checked at every attempt: the source may have been trashed or found damaged since.
+        if obj.state != ObjectState::Present || obj.verification != Verification::VerifiedHash {
+            let code = if obj.verification == Verification::Failed {
+                "SOURCE_NOT_VERIFIED"
+            } else {
+                "SOURCE_UNAVAILABLE"
+            };
+            return Ok(Err(self.permanent(env, id, code, ctx).await?));
+        }
+        if obj.provider_id == destination || obj.encryption_mode != EncryptionMode::None {
+            return Ok(Err(self.permanent(env, id, "UNSUPPORTED", ctx).await?));
+        }
+        let (Some(locator), Some(source_provider)) =
+            (obj.locator.clone(), self.provider_for(env, obj.provider_id))
+        else {
+            return Ok(Err(
+                match self
+                    .advance(
+                        env,
+                        id,
+                        JobEvent::Suspend(SuspendReason::ProviderDisabled),
+                        ctx,
+                    )
+                    .await?
+                {
+                    Ok(j) => outcome_of(&j),
+                    Err(o) => o,
+                },
+            ));
+        };
+        let temp_path = PathBuf::from(temp);
+        // A file left by an earlier attempt is ours: start clean. Only the upload that follows
+        // reports progress, so the figure never counts the same bytes twice.
+        env.files
+            .remove_file(&temp_path)
+            .map_err(EngineError::Provider)?;
+        let mut fetch_ctx = ctx.clone();
+        fetch_ctx.progress = None;
+        let got = source_provider
+            .get(
+                GetRequest {
+                    locator: locator.clone(),
+                    temp_path: temp_path.clone(),
+                    resume: None,
+                },
+                fetch_ctx.clone(),
+            )
+            .await;
+        let out = match got {
+            Ok(o) => o,
+            Err(e) => {
+                let _ = env.files.remove_file(&temp_path);
+                if matches!(e, ProviderError::NotFound) {
+                    return Ok(Err(
+                        match source_provider
+                            .verify(locator, VerifyLevel::Size, fetch_ctx)
+                            .await
+                        {
+                            Ok(_) => self.permanent(env, id, "TEMP_DIR_MISSING", ctx).await?,
+                            Err(ProviderError::NotFound) => {
+                                self.object_missing(env, id, &obj, progress, ctx).await?
+                            }
+                            Err(e2) => self.on_provider_error(env, id, e2, false, ctx).await?,
+                        },
+                    ));
+                }
+                return Ok(Err(self.on_provider_error(env, id, e, false, ctx).await?));
+            }
+        };
+        let expected = obj.payload_hash.unwrap_or(obj.plaintext_hash);
+        if out.payload_hash != expected || out.size != obj.size_bytes {
+            let _ = env.files.remove_file(&temp_path);
+            let (cid, oid) = (ConflictId::from_bytes(env.ids.new_id()), from);
+            let done = self.commit_result(
+                env,
+                id,
+                vec![JobEvent::PermanentError {
+                    code: "SOURCE_HASH_MISMATCH".into(),
+                }],
+                progress,
+                |r, now| {
+                    let mut o = r
+                        .get_object(oid)?
+                        .ok_or_else(|| TransitionError::Illegal("object vanished".into()))?;
+                    o.record_verification(Verification::Failed, now)
+                        .map_err(|e| TransitionError::Illegal(e.to_string()))?;
+                    open_conflict(
+                        r,
+                        cid,
+                        ConflictKind::RemoteHashMismatch,
+                        &o,
+                        "the copy being replicated does not match its recorded hash".into(),
+                        now,
+                    )?;
+                    r.update_object(&o)?;
+                    Ok(())
+                },
+            )?;
+            return Ok(Err(match done {
+                Some(j) => outcome_of(&j),
+                None => self.settle_preempted(env, id, ctx).await?,
+            }));
+        }
+        Ok(Ok(()))
+    }
     /// Reads the stored copy back and compares its hash (INV-22). Only then is it `VERIFIED_HASH`.
     #[allow(clippy::too_many_arguments)]
     async fn verify_upload(
