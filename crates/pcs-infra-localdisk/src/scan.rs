@@ -8,11 +8,11 @@
 //! Never followed: symbolic links, junctions and other reparse points. Never returned: absolute
 //! paths, reserved PCS folders at the top level, names that are not valid Unicode (reported).
 use crate::locator::{self, Locator, MAX_RELATIVE_PATH_BYTES};
-use crate::provider::{is_pcs_root, metadata_of, RootKind, Shared};
+use crate::provider::{is_pcs_root_in, metadata_of, RootKind, Shared};
+use crate::sandbox::{Entry, Stat};
 use pcs_domain::storage::SourceFingerprint;
 use pcs_ports::*;
 use std::ffi::OsString;
-use std::fs::{self, Metadata};
 use std::io::ErrorKind;
 use std::path::Path;
 
@@ -75,59 +75,13 @@ fn kind_detail(e: &std::io::Error) -> String {
     format!("{:?}", e.kind())
 }
 
-fn io_reason(e: &std::io::Error) -> SkipReason {
-    if e.kind() == ErrorKind::PermissionDenied {
-        SkipReason::PermissionDenied
-    } else {
-        SkipReason::Io
-    }
-}
-
-/// True for symbolic links and, on Windows, for any reparse point (junctions, mount points, cloud
-/// placeholders). None of them is followed.
-fn is_link(md: &Metadata) -> bool {
-    if md.file_type().is_symlink() {
-        return true;
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
-        if md.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-            return true;
-        }
-    }
-    false
-}
-
-pub(crate) fn fingerprint(md: &Metadata) -> SourceFingerprint {
-    let modified_ns = md
-        .modified()
-        .ok()
-        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-        .and_then(|d| i64::try_from(d.as_nanos()).ok());
-    #[cfg(unix)]
-    let identity = {
-        use std::os::unix::fs::MetadataExt;
-        let mut v = b"unix".to_vec();
-        v.extend_from_slice(&md.dev().to_le_bytes());
-        v.extend_from_slice(&md.ino().to_le_bytes());
-        Some(v)
-    };
-    #[cfg(windows)]
-    let identity = {
-        // Std has no stable file index on Windows. The creation time is extra metadata, not identity.
-        use std::os::windows::fs::MetadataExt;
-        let mut v = b"wct".to_vec();
-        v.extend_from_slice(&md.creation_time().to_le_bytes());
-        Some(v)
-    };
-    #[cfg(not(any(unix, windows)))]
-    let identity = None;
+/// The fingerprint of a scanned file (size, modification time, identity bytes). The identity is
+/// built in `sandbox.rs` and keeps the format of the first import.
+pub(crate) fn fingerprint(st: &Stat) -> SourceFingerprint {
     SourceFingerprint {
-        size: md.len(),
-        modified_ns,
-        identity,
+        size: st.len,
+        modified_ns: st.modified_ns,
+        identity: st.identity.clone(),
     }
 }
 
@@ -160,30 +114,27 @@ impl Walk<'_> {
         )
     }
 
-    /// Sorted children of `dir`.
-    fn children(dir: &Path) -> std::io::Result<Vec<OsString>> {
-        let mut names = Vec::new();
-        for e in fs::read_dir(dir)? {
-            names.push(e?.file_name());
-        }
-        names.sort_by(|a, b| a.as_encoded_bytes().cmp(b.as_encoded_bytes()));
-        Ok(names)
+    /// Sorted children of `dir` (root-relative), each classified without following links.
+    fn children(sh: &Shared, dir: &Path) -> std::io::Result<Vec<Entry>> {
+        let mut entries = sh.fs.read_dir(dir)?;
+        entries.sort_by(|a, b| a.name.as_encoded_bytes().cmp(b.name.as_encoded_bytes()));
+        Ok(entries)
     }
 
     fn walk(
         &mut self,
         dir: &Path,
-        names: Vec<OsString>,
+        entries: Vec<Entry>,
         raw_prefix: &[Vec<u8>],
         prefix: &[String],
         mut after: Option<&[Vec<u8>]>,
     ) -> PResult<()> {
         self.ctx.check_cancel()?;
-        for name in names {
+        for entry in entries {
             if self.full {
                 return Ok(());
             }
-            let raw = name.as_encoded_bytes().to_vec();
+            let raw = entry.name.as_encoded_bytes().to_vec();
             // Resume: skip everything up to the cursor position.
             let mut resume_inside: Option<&[Vec<u8>]> = None;
             let mut already_emitted = false;
@@ -202,7 +153,7 @@ impl Walk<'_> {
             }
             let mut pos = raw_prefix.to_vec();
             pos.push(raw);
-            self.visit(dir, &name, pos, prefix, already_emitted, resume_inside)?;
+            self.visit(dir, entry, pos, prefix, already_emitted, resume_inside)?;
         }
         Ok(())
     }
@@ -210,12 +161,13 @@ impl Walk<'_> {
     fn visit(
         &mut self,
         dir: &Path,
-        name: &OsString,
+        entry: Entry,
         pos: Vec<Vec<u8>>,
         prefix: &[String],
         already_emitted: bool,
         resume_inside: Option<&[Vec<u8>]>,
     ) -> PResult<()> {
+        let name = &entry.name;
         let path = dir.join(name);
         let shown = display(prefix, name);
         if prefix.is_empty() && locator::is_reserved_top_level(&name.to_string_lossy()) {
@@ -227,21 +179,13 @@ impl Walk<'_> {
             }
             return Ok(());
         };
-        let md = match fs::symlink_metadata(&path) {
-            Ok(m) => m,
-            Err(e) => {
-                if !already_emitted {
-                    self.skip(pos, shown, io_reason(&e), kind_detail(&e));
-                }
-                return Ok(());
-            }
-        };
+        let md = entry.stat;
         let mut comps = prefix.to_vec();
         comps.push(name_str);
         let rel = comps.join("/");
         let unsupported =
             locator::validate_relative_path(&rel).is_err() || rel.len() > MAX_RELATIVE_PATH_BYTES;
-        if is_link(&md) {
+        if md.is_link() {
             if !already_emitted {
                 self.skip(pos, shown, SkipReason::Link, String::new());
             }
@@ -252,14 +196,14 @@ impl Walk<'_> {
                 }
                 return Ok(());
             }
-            if is_pcs_root(&path) {
+            if is_pcs_root_in(&self.sh.fs, &path) {
                 if !already_emitted {
                     self.skip(pos, shown, SkipReason::NestedRoot, String::new());
                 }
                 return Ok(());
             }
             // Read the directory before emitting it, so an unreadable directory is one skipped item.
-            let names = match Self::children(&path) {
+            let names = match Self::children(self.sh, &path) {
                 Ok(n) => n,
                 Err(e) => {
                     if !already_emitted {
@@ -318,7 +262,7 @@ pub(crate) fn scan_page(sh: &Shared, req: ScanRequest, ctx: &OpContext) -> PResu
         Some(c) => Some(decode_cursor(&c.0)?),
         None => None,
     };
-    let names = Walk::children(&sh.root).map_err(crate::stream::io_err)?;
+    let names = Walk::children(sh, Path::new("")).map_err(crate::stream::io_err)?;
     let mut w = Walk {
         sh,
         ctx,
@@ -327,8 +271,7 @@ pub(crate) fn scan_page(sh: &Shared, req: ScanRequest, ctx: &OpContext) -> PResu
         last: Vec::new(),
         full: false,
     };
-    let root = w.sh.root.clone();
-    w.walk(&root, names, &[], &[], after.as_deref())?;
+    w.walk(Path::new(""), names, &[], &[], after.as_deref())?;
     let next = w.full.then(|| ScanCursor(encode_cursor(&w.last)));
     let mut entries = Vec::new();
     let mut skipped = Vec::new();

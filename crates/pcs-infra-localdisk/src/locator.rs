@@ -5,7 +5,7 @@
 //! - kind 0x02 user file: UTF-8 relative path, `/`-separated, exactly as on disk (never normalized)
 use pcs_domain::storage::ProviderLocator;
 use pcs_ports::ProviderError;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub const LOCATOR_VERSION: u8 = 1;
 const KIND_MANAGED: u8 = 0x01;
@@ -113,14 +113,17 @@ pub fn is_reserved_top_level(name: &str) -> bool {
         .any(|r| r.eq_ignore_ascii_case(trimmed))
 }
 
-/// Joins a validated relative path to the root and checks the result stays below the root.
-pub fn resolve_under(root: &Path, rel: &str) -> Result<PathBuf, ProviderError> {
+/// The validated relative path as a root-relative `PathBuf`. It has normal components only, so it
+/// cannot name anything outside the root, and the sandbox walks it without following links.
+pub fn relative_path(rel: &str) -> Result<PathBuf, ProviderError> {
     validate_relative_path(rel)?;
-    let mut p = root.to_path_buf();
+    let mut p = PathBuf::new();
     for comp in rel.split('/') {
         p.push(comp);
     }
-    if !p.starts_with(root) {
+    if p.components()
+        .any(|c| !matches!(c, std::path::Component::Normal(_)))
+    {
         return Err(bad("path escapes the root"));
     }
     Ok(p)
@@ -225,7 +228,6 @@ mod tests {
 
     #[test]
     fn l8_generated_paths_never_escape_the_root() {
-        let root = Path::new("/r/root");
         let atoms = [
             "a",
             "..",
@@ -251,8 +253,11 @@ mod tests {
                     s.push('/');
                 }
             }
-            if let Ok(p) = resolve_under(root, &s) {
-                assert!(p.starts_with(root), "{s:?} escaped");
+            if let Ok(p) = relative_path(&s) {
+                assert!(p.is_relative(), "{s:?} escaped");
+                assert!(p
+                    .components()
+                    .all(|c| matches!(c, std::path::Component::Normal(_))));
                 assert!(!s.split('/').any(|c| c == ".." || c == "."), "{s:?}");
             }
         }

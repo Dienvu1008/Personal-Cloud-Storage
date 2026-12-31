@@ -5,9 +5,8 @@
 //! the no-replace hard-link method of M2.6a: an existing destination is never replaced, even if
 //! another process creates it between a check and the commit.
 use crate::pool::Pool;
-use crate::provider::{
-    link_no_replace_with, publish_error, remove_quietly, IoHooks, LocalDiskConfig,
-};
+use crate::provider::{publish_error, IoHooks, LocalDiskConfig};
+use crate::sandbox::Sandbox;
 use crate::stream::{copy_hash, io_err};
 use pcs_ports::*;
 use std::fs;
@@ -37,6 +36,17 @@ impl LocalDiskFiles {
     }
 }
 
+/// Resolves the directory of `path` once and returns it with the final name.
+fn open_parent(path: &Path) -> std::io::Result<(Sandbox, PathBuf)> {
+    let name = path
+        .file_name()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "no file name"))?;
+    let parent = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    Ok((Sandbox::open(parent)?, PathBuf::from(name)))
+}
 fn regular_file_len(path: &Path) -> PResult<u64> {
     let md = fs::metadata(path).map_err(io_err)?;
     if md.is_file() {
@@ -64,15 +74,25 @@ impl LocalFiles for LocalDiskFiles {
 
     fn publish_no_replace(&self, from: &Path, to: &Path) -> PResult<()> {
         regular_file_len(from)?;
-        link_no_replace_with(self.hooks.as_ref(), "ld.files.publish", from, to)
+        // Each directory is resolved once into a handle. The file names are then used inside those
+        // handles only, so a directory replaced by a link after this point changes nothing (H-1).
+        let (from_fs, from_name) = open_parent(from).map_err(io_err)?;
+        let (to_fs, to_name) = open_parent(to).map_err(io_err)?;
+        let from_id = from_fs.file_id(&from_name).map_err(io_err)?;
+        if let Some(e) = self.hooks.inject("ld.files.publish") {
+            return Err(publish_error(e));
+        }
+        from_fs
+            .link_to(&from_name, Some(&from_id), &to_fs, &to_name)
             .map_err(publish_error)?;
         let removed = match self.hooks.inject("ld.files.remove_source") {
             Some(e) => Err(e),
-            None => fs::remove_file(from),
+            None => from_fs.remove_file(&from_name),
         };
         removed.map_err(|e| {
-            // The link this call created is removed again: an error means nothing moved.
-            remove_quietly(to);
+            // The link this call created is removed again, and only if the name still refers to
+            // the file this call linked (H-3). An error means nothing moved.
+            let _ = to_fs.remove_if_same(&to_name, &from_id);
             io_err(e)
         })
     }

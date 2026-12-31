@@ -13,6 +13,7 @@ pub mod locator;
 pub mod meta;
 pub mod pool;
 pub mod provider;
+mod sandbox;
 mod scan;
 pub mod stream;
 mod trash;

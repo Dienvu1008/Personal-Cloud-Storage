@@ -1,0 +1,36 @@
+# Autonomous Execution Status
+
+Last updated: stage 0. Statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED`, `TESTED`, `VERIFIED`, `BLOCKED`, `DEFERRED`.
+
+| ID | Task | Priority | Status | Files and modules | Tests run and result | Commit | Limitations | Independent verification |
+|---|---|---|---|---|---|---|---|---|
+| H-1 | Path safety | Critical | TESTED | `sandbox.rs`, `provider.rs`, `trash.rs`, `scan.rs`, `files.rs`, `locator.rs` | `path_safety` 5 tests pass; 4 failed on M3.6 code; workspace 296 pass | see pushed list | Windows only executed. Unix compiled for Android, not run | No (own mutation checks only) |
+| H-2 | Download recovery | Critical | NOT_STARTED | | | | | No |
+| H-3 | Ownership-aware rollback | High | TESTED | `sandbox.rs`, `provider.rs`, `trash.rs`, `files.rs` | `rollback_ownership` 3 tests; 3 mutations caught | see pushed list | A microsecond interval between identity check and removal remains | No |
+| H-4 | Worker pool | High | NOT_STARTED | | | | | No |
+| H-5 | Process-kill harness | High | NOT_STARTED | | | | | No |
+| H-6 | Other M3 review items | High | NOT_STARTED | | | | | No |
+| P-1 | Profiling | High | NOT_STARTED | | | | | No |
+| P-2 | Optimization and benchmarks | High | NOT_STARTED | | | | | No |
+| C-1 | Envelope and streaming AEAD | Critical | NOT_STARTED | | | | | No |
+| C-2 | Keys and recovery phrase | Critical | NOT_STARTED | | | | | No |
+| C-3 | Keystore adapters | High | NOT_STARTED | | | | | No |
+| C-4 | SQLite at-rest | High | NOT_STARTED | | | | | No |
+| C-5 | Recovery manifest | Critical | NOT_STARTED | | | | | No |
+| C-6 | Security tests | High | NOT_STARTED | | | | | No |
+| U-1 | Core API and bridge | Critical | NOT_STARTED | | | | | No |
+| U-2 | Application UI | Critical | NOT_STARTED | | | | | No |
+| U-3 | Operations, search, cache | High | NOT_STARTED | | | | | No |
+| U-4 | Telegram architecture (disabled) | Medium | NOT_STARTED | | | | | No |
+| R-1 | CI workflows | High | NOT_STARTED | | | | | No |
+| R-2 | Dependabot and supply chain | Medium | NOT_STARTED | | | | | No |
+| R-3 | Platform builds and tests | High | NOT_STARTED | | | | | No |
+| R-4 | Release preparation | Medium | NOT_STARTED | | | | | No |
+| E-1 | End-to-end and matrix | High | NOT_STARTED | | | | | No |
+| A-1 | Independent audit | High | NOT_STARTED | | | | | No |
+| O-1 | Final review package | High | NOT_STARTED | | | | | No |
+
+## Pushed milestones
+| Commit | Remote verified | Scope |
+|---|---|---|
+| `84c7208` | yes (`origin/main`) | Baseline: M3.6 |

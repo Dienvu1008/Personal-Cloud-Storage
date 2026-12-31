@@ -7,16 +7,16 @@
 use crate::locator::{self, hex, Locator};
 use crate::meta::Meta;
 use crate::provider::{
-    fp, link_no_replace, locator_path, publish_error, read_sidecar, remove_quietly, resolve_file,
-    sidecar_path, write_new_file, write_sidecar, HookedWriter, RecoveryReport, RootKind, Shared,
-    Sidecar, README, RESERVED_MARKER, TRASH_DIR,
+    fp, link_owned, locator_path, publish_error, read_sidecar, remove_quietly, resolve_file,
+    rollback_published, sidecar_path, write_new_file, write_sidecar, HookedWriter, RecoveryReport,
+    RootKind, Shared, Sidecar, README, RESERVED_MARKER, TRASH_DIR,
 };
+use crate::sandbox::FileId;
 use crate::stream::{copy_hash, io_err};
 use pcs_domain::delete::Confirmation;
 use pcs_domain::storage::ProviderLocator;
 use pcs_domain::{AssetId, Millis, Sha256Digest};
 use pcs_ports::*;
-use std::fs::{self, File, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
@@ -227,21 +227,25 @@ fn parse_record(text: &str) -> Option<Record> {
     })
 }
 
-fn trash_root(sh: &Shared) -> PathBuf {
-    sh.root.join(TRASH_DIR)
+/// Root-relative path of the trash folder (all paths in this module are relative to the root).
+fn trash_root() -> PathBuf {
+    PathBuf::from(TRASH_DIR)
 }
 
 /// Rewrites the journal atomically: `meta.pcs.part`, then rename over `meta.pcs`.
 fn write_record(sh: &Shared, dir: &Path, r: &Record) -> PResult<()> {
     let part = dir.join(META_PART);
-    remove_quietly(&part);
-    write_new_file(&part, &serialize(provider_kind(sh), r))?;
-    fs::rename(&part, dir.join(META_FILE)).map_err(io_err)
+    remove_quietly(&sh.fs, &part);
+    write_new_file(&sh.fs, &part, &serialize(provider_kind(sh), r))?;
+    // The journal is a PCS-owned name inside a PCS-owned directory: replacing it is the point.
+    sh.fs
+        .rename_owned(&part, &dir.join(META_FILE))
+        .map_err(io_err)
 }
 
 /// `None` when the journal is missing, unreadable or does not belong to this directory.
-fn read_record(dir: &Path, name: &str) -> Option<Record> {
-    let r = parse_record(&fs::read_to_string(dir.join(META_FILE)).ok()?)?;
+fn read_record(sh: &Shared, dir: &Path, name: &str) -> Option<Record> {
+    let r = parse_record(&sh.fs.read_to_string(&dir.join(META_FILE)).ok()?)?;
     (r.trash_id == name).then_some(r)
 }
 
@@ -263,10 +267,8 @@ fn new_trash_id() -> String {
     format!("t{}", hex(&crate::uid::unique_id()))
 }
 
-fn is_present(p: &Path) -> bool {
-    fs::symlink_metadata(p)
-        .map(|m| m.is_file())
-        .unwrap_or(false)
+fn is_present(sh: &Shared, p: &Path) -> bool {
+    sh.fs.is_file(p)
 }
 
 /// Operations that already started run to a consistent state, so their copies ignore cancellation.
@@ -275,7 +277,7 @@ fn uncancellable(ctx: &OpContext) -> OpContext {
 }
 
 fn hash_file(sh: &Shared, p: &Path, ctx: &OpContext) -> PResult<(u64, Sha256Digest)> {
-    let mut f = File::open(p).map_err(io_err)?;
+    let mut f = sh.fs.open_read(p).map_err(io_err)?;
     let len = f.metadata().map_err(io_err)?.len();
     copy_hash(&mut f, None, sh.chunk, ctx, len, sh.hooks.as_ref())
 }
@@ -283,13 +285,15 @@ fn hash_file(sh: &Shared, p: &Path, ctx: &OpContext) -> PResult<(u64, Sha256Dige
 /// Removes the source of a move after the destination was published. If that fails, the published
 /// destination (which this move created, as a no-replace link) is removed again, so a failed move
 /// leaves the source in place and the destination absent.
-fn remove_source(sh: &Shared, from: &Path, published: &Path) -> PResult<()> {
+fn remove_source(sh: &Shared, from: &Path, published: &Path, id: &FileId) -> PResult<()> {
     let removed = match sh.hooks.inject("ld.move.remove_source") {
         Some(e) => Err(e),
-        None => fs::remove_file(from),
+        None => sh.fs.remove_file(from),
     };
     removed.map_err(|e| {
-        remove_quietly(published);
+        // Only the link this move created is removed again. If the name now refers to another
+        // file, that file is not ours and stays.
+        rollback_published(sh, published, id);
         io_err(e)
     })
 }
@@ -312,17 +316,19 @@ fn move_file(
     before_copy: &mut dyn FnMut() -> PResult<()>,
 ) -> PResult<(Method, Option<Sha256Digest>)> {
     // Early, cheap refusal. The guarantee does not depend on it: the publication below is atomic.
-    if fs::symlink_metadata(to).is_ok() {
+    if sh.fs.exists(to) {
         return Err(ProviderError::Collision("move target exists".into()));
     }
+    // The identity of the file being moved. It is also the identity of the new name once linked.
+    let from_id = sh.fs.file_id(from).map_err(io_err)?;
     let linked = match sh.hooks.inject("ld.move.rename") {
         Some(e) => Err(e),
-        None => link_no_replace(sh, "ld.move.publish", from, to),
+        None => link_owned(sh, "ld.move.publish", from, &from_id, to),
     };
     match linked {
         Ok(()) => {
             fp(ctx, "ld.move.after_link")?;
-            remove_source(sh, from, to)?;
+            remove_source(sh, from, to, &from_id)?;
             return Ok((Method::Rename, None));
         }
         Err(e) if e.kind() == ErrorKind::CrossesDevices => {}
@@ -330,13 +336,9 @@ fn move_file(
     }
     before_copy()?;
     let ctx = uncancellable(ctx);
-    let mut src = File::open(from).map_err(io_err)?;
+    let mut src = sh.fs.open_read(from).map_err(io_err)?;
     let expected = src.metadata().map_err(io_err)?.len();
-    let mut dst = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(part)
-        .map_err(io_err)?;
+    let (mut dst, part_id) = sh.fs.create_new_owned(part).map_err(io_err)?;
     let copied = (|| {
         let mut w = HookedWriter {
             inner: &mut dst,
@@ -358,44 +360,44 @@ fn move_file(
     let (n, h1) = match copied {
         Ok(v) => v,
         Err(e) => {
-            remove_quietly(part);
+            remove_quietly(&sh.fs, part);
             return Err(e);
         }
     };
     fp(&ctx, "ld.move.after_part_write")?;
     if let Some(e) = sh.hooks.inject("ld.move.verify") {
-        remove_quietly(part);
+        remove_quietly(&sh.fs, part);
         return Err(io_err(e));
     }
-    let (n2, h2) = hash_file(sh, part, &ctx).inspect_err(|_| remove_quietly(part))?;
+    let (n2, h2) = hash_file(sh, part, &ctx).inspect_err(|_| remove_quietly(&sh.fs, part))?;
     if n != expected || n2 != n || h2 != h1 {
-        remove_quietly(part);
+        remove_quietly(&sh.fs, part);
         return Err(ProviderError::Permanent(
             "copy verification failed; the original was kept".into(),
         ));
     }
     // Publish the verified copy without replacing anything, then drop its temporary name.
-    link_no_replace(sh, "ld.move.publish", part, to).map_err(|e| {
-        remove_quietly(part);
+    link_owned(sh, "ld.move.publish", part, &part_id, to).map_err(|e| {
+        remove_quietly(&sh.fs, part);
         publish_error(e)
     })?;
-    remove_quietly(part);
+    remove_quietly(&sh.fs, part);
     fp(&ctx, "ld.move.after_copy")?;
-    remove_source(sh, from, to)?;
+    remove_source(sh, from, to, &part_id)?;
     Ok((Method::Copy, Some(h1)))
 }
 
 /// Removes the files PCS writes in an item directory, the journal last, then the directory.
 /// Anything else found there is kept and reported.
-fn remove_item_dir(dir: &Path) -> PResult<()> {
+fn remove_item_dir(sh: &Shared, dir: &Path) -> PResult<()> {
     for f in [PAYLOAD_FILE, PAYLOAD_PART, META_PART, META_FILE] {
-        match fs::remove_file(dir.join(f)) {
+        match sh.fs.remove_file(&dir.join(f)) {
             Ok(()) => {}
             Err(e) if e.kind() == ErrorKind::NotFound => {}
             Err(e) => return Err(io_err(e)),
         }
     }
-    fs::remove_dir(dir).map_err(|e| match e.kind() {
+    sh.fs.remove_dir(dir).map_err(|e| match e.kind() {
         ErrorKind::DirectoryNotEmpty => ProviderError::Permanent(
             "the trash item contains files PCS did not write; they were kept".into(),
         ),
@@ -417,17 +419,17 @@ pub(crate) fn trash_blocking(
 ) -> PResult<TrashOutcome> {
     ctx.check_cancel()?;
     let original = resolve_file(sh, loc)?;
-    let size = fs::metadata(&original).map_err(io_err)?.len();
+    let size = sh.fs.stat(&original).map_err(io_err)?.len;
     let id = managed_id(loc);
-    let sidecar = id.and_then(|id| read_sidecar(&sidecar_path(sh, &id)));
+    let sidecar = id.and_then(|id| read_sidecar(&sh.fs, &sidecar_path(&id)));
     let at = now_ms();
     let name = new_trash_id();
-    let dir = trash_root(sh).join(&name);
+    let dir = trash_root().join(&name);
     if let Some(e) = sh.hooks.inject("ld.trash.slot") {
         return Err(io_err(e));
     }
     // create_dir never reuses an existing slot: AlreadyExists becomes `Collision` (T-14).
-    fs::create_dir(&dir).map_err(io_err)?;
+    sh.fs.create_dir(&dir).map_err(io_err)?;
     let mut rec = Record {
         trash_id: name.clone(),
         root_id: sh.root_id,
@@ -441,7 +443,7 @@ pub(crate) fn trash_blocking(
         sidecar: sidecar.clone(),
     };
     if let Err(e) = write_record(sh, &dir, &rec) {
-        let _ = remove_item_dir(&dir);
+        let _ = remove_item_dir(sh, &dir);
         return Err(e);
     }
     fp(ctx, "ld.trash.after_prepare")?;
@@ -464,8 +466,8 @@ pub(crate) fn trash_blocking(
         Err(ProviderError::SimulatedCrash(p)) => return Err(ProviderError::SimulatedCrash(p)),
         Err(e) => {
             // The original is still in place (move_file only removes it after a verified copy).
-            if is_present(&original) {
-                let _ = remove_item_dir(&dir);
+            if is_present(sh, &original) {
+                let _ = remove_item_dir(sh, &dir);
             }
             return Err(e);
         }
@@ -477,7 +479,7 @@ pub(crate) fn trash_blocking(
     fp(ctx, "ld.trash.after_move")?;
     if let Some(id) = id {
         // The sidecar's content is in the journal. Restore rebuilds it.
-        remove_quietly(&sidecar_path(sh, &id));
+        remove_quietly(&sh.fs, &sidecar_path(&id));
     }
     rec.state = State::Trashed;
     write_record(sh, &dir, &rec)?;
@@ -489,25 +491,27 @@ pub(crate) fn trash_blocking(
 
 /// Classifies one entry of `.pcs-trash/` for listing and purge.
 fn describe(sh: &Shared, name: &str) -> TrashItem {
-    let path = trash_root(sh).join(name);
+    let path = trash_root().join(name);
     let trash = TrashRef(name.as_bytes().to_vec());
-    let md = fs::symlink_metadata(&path);
+    let md = sh.fs.stat(&path);
     if !md.as_ref().map(|m| m.is_dir()).unwrap_or(false) {
         // A stray file or link inside the trash folder: an orphan, never removed automatically.
         return TrashItem {
             trash,
             state: TrashItemState::Damaged,
             original_locator: None,
-            size: md.ok().filter(|m| m.is_file()).map(|m| m.len()),
+            size: md.ok().filter(|m| m.is_file()).map(|m| m.len),
             payload_hash: None,
             trashed_at: None,
         };
     }
-    let payload_size = fs::symlink_metadata(path.join(PAYLOAD_FILE))
+    let payload_size = sh
+        .fs
+        .stat(&path.join(PAYLOAD_FILE))
         .ok()
         .filter(|m| m.is_file())
-        .map(|m| m.len());
-    match read_record(&path, name) {
+        .map(|m| m.len);
+    match read_record(sh, &path, name) {
         Some(r)
             if r.state == State::Trashed
                 && payload_size == Some(r.size)
@@ -543,10 +547,9 @@ fn describe(sh: &Shared, name: &str) -> TrashItem {
 
 fn trash_entries(sh: &Shared) -> PResult<Vec<String>> {
     let mut names = Vec::new();
-    for e in fs::read_dir(trash_root(sh)).map_err(io_err)? {
-        let e = e.map_err(io_err)?;
+    for e in sh.fs.read_dir(&trash_root()).map_err(io_err)? {
         // Names that are not valid Unicode cannot be referenced; they are left alone.
-        let Ok(name) = e.file_name().into_string() else {
+        let Ok(name) = e.name.into_string() else {
             continue;
         };
         if name != RESERVED_MARKER && name != README {
@@ -585,17 +588,14 @@ pub(crate) fn restore_blocking(
 ) -> PResult<RestoreOutcome> {
     ctx.check_cancel()?;
     let name = parse_ref(&req.trash)?;
-    let dir = trash_root(sh).join(&name);
-    if !fs::symlink_metadata(&dir)
-        .map(|m| m.is_dir())
-        .unwrap_or(false)
-    {
+    let dir = trash_root().join(&name);
+    if !sh.fs.stat(&dir).map(|m| m.is_dir()).unwrap_or(false) {
         return Err(ProviderError::NotFound);
     }
     let payload = dir.join(PAYLOAD_FILE);
     let healthy = describe(sh, &name).state == TrashItemState::Trashed;
     let rec = if healthy {
-        read_record(&dir, &name)
+        read_record(sh, &dir, &name)
     } else {
         None
     };
@@ -611,15 +611,13 @@ pub(crate) fn restore_blocking(
     check_root_kind(sh, &target_loc)?;
     let target = locator_path(sh, &target_loc)?;
     let target_id = managed_id(&target_loc);
-    if fs::symlink_metadata(&target).is_ok()
-        || target_id.is_some_and(|id| sidecar_path(sh, &id).exists())
-    {
+    if sh.fs.exists(&target) || target_id.is_some_and(|id| sh.fs.exists(&sidecar_path(&id))) {
         // Never overwrite (condition 3). Both files stay unchanged.
         return Err(ProviderError::Collision(
             "the restore target is occupied".into(),
         ));
     }
-    if !is_present(&payload) {
+    if !is_present(sh, &payload) {
         return Err(ProviderError::Permanent(
             "the trash item has no payload".into(),
         ));
@@ -631,16 +629,15 @@ pub(crate) fn restore_blocking(
         write_record(sh, &dir, r)?;
     }
     let sidecar = target_id.zip(rec.as_ref().and_then(|r| r.sidecar.clone()));
-    let mut wrote_sidecar = false;
+    let mut sidecar_written: Option<FileId> = None;
     let moved = (|| {
         fp(ctx, "ld.restore.after_journal")?;
         if let Some(parent) = target.parent() {
             // Condition 3: missing parent directories of the original path are recreated.
-            fs::create_dir_all(parent).map_err(io_err)?;
+            sh.fs.create_dir_all(parent).map_err(io_err)?;
         }
         if let Some((id, s)) = &sidecar {
-            write_sidecar(sh, id, s)?;
-            wrote_sidecar = true;
+            sidecar_written = Some(write_sidecar(sh, id, s)?);
         }
         fp(ctx, "ld.restore.after_sidecar")?;
         move_file(
@@ -655,13 +652,13 @@ pub(crate) fn restore_blocking(
     match moved {
         Ok(_) => {}
         Err(ProviderError::SimulatedCrash(p)) => return Err(ProviderError::SimulatedCrash(p)),
-        Err(e) if is_present(&payload) => {
+        Err(e) if is_present(sh, &payload) => {
             // `move_file` guarantees that an error leaves the payload in place and never touches
             // an existing target, which may now be another process's file. Nothing was restored:
             // undo the sidecar this restore wrote and return the journal to TRASHED. The target is
             // never removed here.
-            if let (true, Some((id, _))) = (wrote_sidecar, &sidecar) {
-                remove_quietly(&sidecar_path(sh, id));
+            if let (Some(written), Some((id, _))) = (&sidecar_written, &sidecar) {
+                rollback_published(sh, &sidecar_path(id), written);
             }
             if let Some(r) = rec.as_mut() {
                 r.state = State::Trashed;
@@ -680,7 +677,7 @@ pub(crate) fn restore_blocking(
         write_record(sh, &dir, r)?;
     }
     fp(ctx, "ld.restore.after_restored")?;
-    remove_item_dir(&dir)?;
+    remove_item_dir(sh, &dir)?;
     Ok(RestoreOutcome {
         locator: target_loc,
     })
@@ -693,8 +690,8 @@ pub(crate) fn purge_blocking(
 ) -> PResult<PurgeOutcome> {
     ctx.check_cancel()?;
     let name = parse_ref(&c.trash)?;
-    let path = trash_root(sh).join(&name);
-    let md = match fs::symlink_metadata(&path) {
+    let path = trash_root().join(&name);
+    let md = match sh.fs.stat(&path) {
         Ok(m) => m,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(PurgeOutcome::AlreadyAbsent),
         Err(e) => return Err(io_err(e)),
@@ -709,15 +706,15 @@ pub(crate) fn purge_blocking(
         ));
     }
     if !md.is_dir() {
-        fs::remove_file(&path).map_err(io_err)?;
+        sh.fs.remove_file(&path).map_err(io_err)?;
         return Ok(PurgeOutcome::Purged);
     }
-    if let Some(mut r) = read_record(&path, &name) {
+    if let Some(mut r) = read_record(sh, &path, &name) {
         r.state = State::Purging;
         write_record(sh, &path, &r)?;
     }
     fp(ctx, "ld.purge.after_journal")?;
-    remove_item_dir(&path)?;
+    remove_item_dir(sh, &path)?;
     Ok(PurgeOutcome::Purged)
 }
 
@@ -725,17 +722,14 @@ pub(crate) fn purge_blocking(
 pub(crate) fn recover_trash(sh: &Shared, r: &mut RecoveryReport) -> PResult<()> {
     let ctx = OpContext::new("recovery", "recovery");
     for name in trash_entries(sh)? {
-        let dir = trash_root(sh).join(&name);
-        if !fs::symlink_metadata(&dir)
-            .map(|m| m.is_dir())
-            .unwrap_or(false)
-        {
+        let dir = trash_root().join(&name);
+        if !sh.fs.stat(&dir).map(|m| m.is_dir()).unwrap_or(false) {
             r.trash_notes
                 .push(format!("orphan trash entry kept: {name}"));
             continue;
         }
-        match read_record(&dir, &name) {
-            None => recover_without_journal(&dir, &name, r),
+        match read_record(sh, &dir, &name) {
+            None => recover_without_journal(sh, &dir, &name, r),
             Some(rec) if rec.root_id != sh.root_id => {
                 r.trash_notes.push(format!(
                     "item written by another root kept untouched: {name}"
@@ -753,12 +747,13 @@ pub(crate) fn recover_trash(sh: &Shared, r: &mut RecoveryReport) -> PResult<()> 
     Ok(())
 }
 
-fn recover_without_journal(dir: &Path, name: &str, r: &mut RecoveryReport) {
-    let has_payload = dir.join(PAYLOAD_FILE).exists() || dir.join(PAYLOAD_PART).exists();
-    if !has_payload && !dir.join(META_FILE).exists() {
+fn recover_without_journal(sh: &Shared, dir: &Path, name: &str, r: &mut RecoveryReport) {
+    let has_payload =
+        sh.fs.exists(&dir.join(PAYLOAD_FILE)) || sh.fs.exists(&dir.join(PAYLOAD_PART));
+    if !has_payload && !sh.fs.exists(&dir.join(META_FILE)) {
         // Crashed before the first journal write: only PCS files can be inside.
-        remove_quietly(&dir.join(META_PART));
-        if fs::remove_dir(dir).is_ok() {
+        remove_quietly(&sh.fs, &dir.join(META_PART));
+        if sh.fs.remove_dir(dir).is_ok() {
             r.trash_notes
                 .push(format!("removed unfinished trash slot: {name}"));
             return;
@@ -776,27 +771,27 @@ fn mark(sh: &Shared, dir: &Path, rec: &mut Record, state: State) -> PResult<()> 
 
 fn remove_original_sidecar(sh: &Shared, loc: &ProviderLocator) {
     if let Some(id) = managed_id(loc) {
-        remove_quietly(&sidecar_path(sh, &id));
+        remove_quietly(&sh.fs, &sidecar_path(&id));
     }
 }
 
 /// Returns a short note for the recovery report, or "" when nothing needed doing.
 fn recover_item(sh: &Shared, dir: &Path, mut rec: Record, ctx: &OpContext) -> PResult<String> {
-    remove_quietly(&dir.join(META_PART));
+    remove_quietly(&sh.fs, &dir.join(META_PART));
     let payload = dir.join(PAYLOAD_FILE);
     match rec.state {
         State::Trashed | State::Damaged => Ok(String::new()),
         State::Purging => {
-            remove_item_dir(dir)?;
+            remove_item_dir(sh, dir)?;
             Ok("finished interrupted purge".into())
         }
         State::Preparing => {
             let original = locator_path(sh, &rec.original)?;
-            let had_part = dir.join(PAYLOAD_PART).exists();
-            remove_quietly(&dir.join(PAYLOAD_PART));
-            match (is_present(&payload), is_present(&original)) {
+            let had_part = sh.fs.exists(&dir.join(PAYLOAD_PART));
+            remove_quietly(&sh.fs, &dir.join(PAYLOAD_PART));
+            match (is_present(sh, &payload), is_present(sh, &original)) {
                 (false, true) => {
-                    remove_item_dir(dir)?;
+                    remove_item_dir(sh, dir)?;
                     Ok(if had_part {
                         "rolled back interrupted trash copy, original untouched".into()
                     } else {
@@ -810,7 +805,7 @@ fn recover_item(sh: &Shared, dir: &Path, mut rec: Record, ctx: &OpContext) -> PR
                 }
                 (true, true) => {
                     if hash_file(sh, &payload, ctx)? == hash_file(sh, &original, ctx)? {
-                        fs::remove_file(&original).map_err(io_err)?;
+                        sh.fs.remove_file(&original).map_err(io_err)?;
                         remove_original_sidecar(sh, &rec.original);
                         mark(sh, dir, &mut rec, State::Trashed)?;
                         Ok("completed interrupted trash copy".into())
@@ -834,20 +829,20 @@ fn recover_item(sh: &Shared, dir: &Path, mut rec: Record, ctx: &OpContext) -> PR
                 return Ok("restore journal without target, marked damaged".into());
             };
             let target = locator_path(sh, &target_loc)?;
-            remove_quietly(&restore_part(&target));
-            match (is_present(&payload), is_present(&target)) {
+            remove_quietly(&sh.fs, &restore_part(&target));
+            match (is_present(sh, &payload), is_present(sh, &target)) {
                 (true, false) => {
                     rec.restore_target = None;
                     mark(sh, dir, &mut rec, State::Trashed)?;
                     Ok("rolled back interrupted restore".into())
                 }
                 (false, true) => {
-                    remove_item_dir(dir)?;
+                    remove_item_dir(sh, dir)?;
                     Ok("finished interrupted restore".into())
                 }
                 (true, true) => {
                     if hash_file(sh, &payload, ctx)? == hash_file(sh, &target, ctx)? {
-                        remove_item_dir(dir)?;
+                        remove_item_dir(sh, dir)?;
                         Ok("finished interrupted restore copy".into())
                     } else {
                         mark(sh, dir, &mut rec, State::Damaged)?;
@@ -871,10 +866,10 @@ fn recover_item(sh: &Shared, dir: &Path, mut rec: Record, ctx: &OpContext) -> PR
                 .transpose()?;
             let restored_ok = target
                 .as_ref()
-                .and_then(|t| fs::metadata(t).ok())
-                .is_some_and(|m| m.is_file() && m.len() == rec.size);
+                .and_then(|t| sh.fs.stat(t).ok())
+                .is_some_and(|m| m.is_file() && m.len == rec.size);
             if restored_ok {
-                remove_item_dir(dir)?;
+                remove_item_dir(sh, dir)?;
                 Ok("removed finished restore journal".into())
             } else {
                 mark(sh, dir, &mut rec, State::Damaged)?;

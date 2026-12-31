@@ -29,6 +29,9 @@ all-features = false
 allow = [
   "MIT",
   "Apache-2.0",
+  # Added in M3.7 (autonomous decision AD-1, to be ratified by the owner): permissive and looser than
+  # Apache-2.0. Needed by `winx` (Windows-only, part of cap-std).
+  "Apache-2.0 WITH LLVM-exception",
   "BSD-2-Clause",
   "BSD-3-Clause",
   "ISC",
