@@ -1,0 +1,20 @@
+# Dependency updates arrive as grouped weekly pull requests. Cargo dependencies are pinned to exact
+# versions in the workspace manifest on purpose (reviewed upgrades only), so a Dependabot pull request
+# is a proposal that must pass the full CI, including cargo-deny, before anyone merges it.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      rust-minor-and-patch:
+        update-types: [minor, patch]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]

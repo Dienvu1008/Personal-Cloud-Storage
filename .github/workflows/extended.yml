@@ -1,0 +1,60 @@
+name: Extended validation
+
+# Heavier checks: release-mode tests, repeated runs of the timing- and process-sensitive tests, and a
+# release build. Nightly, and on demand.
+on:
+  schedule:
+    - cron: "17 2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: extended-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  release-tests:
+    name: Release-mode tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --release
+      - run: cargo build --workspace --release
+
+  repeat:
+    name: Repeat the process-kill, pool and path tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.98.0
+      - uses: Swatinem/rust-cache@v2
+      - name: Ten runs of each sensitive test binary
+        shell: bash
+        run: |
+          set -e
+          for i in 1 2 3 4 5 6 7 8 9 10; do
+            cargo test -p pcs-integration-tests --test process_kill --test reliability --test replication
+            cargo test -p pcs-infra-localdisk --test pool_reliability --test path_safety --test rollback_ownership
+          done
