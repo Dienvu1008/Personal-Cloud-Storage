@@ -21,3 +21,8 @@ Newest entries at the bottom. Each entry: what was done, the evidence, and what 
 - Download recovery: F-2 confirmed. A crash after publication made the next start fail the job with `TARGET_EXISTS` and a conflict on the engine's own correct file. New `AdoptPublished` event, adopted only if size and SHA-256 match and the job had reached `Verifying`.
 - Process-kill harness: the test binary re-executes itself as a child, stops at a failpoint, the parent kills it and reopens the real SQLite and Local Disk files. 8 upload kill points, 3 download, 5 physical, 1 chained reconcile. All pass. Not power-loss testing.
 - Gate: 310 passed, 0 failed, 7 ignored. Evidence: `docs/evidence/step8/m3.7b-pool-download-recovery-process-kill.md`.
+
+## Stage 1, M3.7c: other review items (H-6) and exit
+- Probed the remaining M3 items. Written first and passing: last-valid-copy under a real race (mutation caught), damaged catalog file refused and untouched, seven damaged sidecar forms never hide or lose the object, 40,000 mutated inputs through the metadata parser without a panic. No new production defect found.
+- M3.7 exit: F-1, F-2, F-3, F-4 fixed. Gate 314 passed, 0 failed, 7 ignored. Android cross-compile of the whole workspace exit 0.
+- Evidence: `docs/evidence/step8/m3.7c-review-items.md`.

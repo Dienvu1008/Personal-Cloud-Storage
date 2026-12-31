@@ -9,7 +9,7 @@ Last updated: stage 0. Statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED`, `T
 | H-3 | Ownership-aware rollback | High | TESTED | `sandbox.rs`, `provider.rs`, `trash.rs`, `files.rs` | `rollback_ownership` 3 tests; 3 mutations caught | see pushed list | A microsecond interval between identity check and removal remains | No |
 | H-4 | Worker pool | High | TESTED | `pool.rs`, `provider.rs` | `pool_reliability` 5 tests; 3 mutations caught (one as a hang) | see pushed list | Needs CI job timeouts | No |
 | H-5 | Process-kill harness | High | TESTED | `tests/process_kill.rs` | 4 scenarios, 17 kill points, pass; 2 mutations caught | see pushed list | Process termination only, not power loss | No |
-| H-6 | Other M3 review items | High | NOT_STARTED | | | | | No |
+| H-6 | Other M3 review items | High | TESTED | `tests/hardening.rs`, `tests/corrupt_metadata.rs` (no production change: no new defect found) | 4 new tests pass; race test mutation caught | see pushed list | Real-kill of replication not tested | No |
 | P-1 | Profiling | High | NOT_STARTED | | | | | No |
 | P-2 | Optimization and benchmarks | High | NOT_STARTED | | | | | No |
 | C-1 | Envelope and streaming AEAD | Critical | NOT_STARTED | | | | | No |
@@ -34,3 +34,8 @@ Last updated: stage 0. Statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED`, `T
 | Commit | Remote verified | Scope |
 |---|---|---|
 | `84c7208` | yes (`origin/main`) | Baseline: M3.6 |
+
+## Stage summaries
+| Stage | State |
+|---|---|
+| 1 (M3.7) | Exit criterion met for Windows/NTFS and the tested scenarios: F-1 to F-4 fixed with regression tests. F-7, F-8, power loss, Unix execution are open and listed. Gate: 314 passed, 0 failed, 7 ignored |
