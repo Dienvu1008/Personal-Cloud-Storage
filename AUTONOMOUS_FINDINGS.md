@@ -23,3 +23,6 @@ Suspected problems are investigation targets until reproduced. Each finding gets
 | ID | Decision | Where |
 |---|---|---|
 | AD-1 | Dependencies `cap-std`, `cap-fs-ext`, `same-file`, and license `Apache-2.0 WITH LLVM-exception` allowed in `deny.toml` | m3.7a evidence |
+
+| F-2 | **Reproduced** (a crash after publication made the next start fail the job and open a conflict on its own file). **Fixed** in M3.7b. `rr9` x4, `pk2` |
+| F-4 | **Reproduced** (3 defects: threads that failed to start ignored, panicking job killed a worker, unbounded waker list). **Fixed**. `pool_reliability` x5 |

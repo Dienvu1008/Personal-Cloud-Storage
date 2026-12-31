@@ -102,6 +102,9 @@ pub enum JobEvent {
     /// The provider answered `PutOutcome::Unknown`: the call may have created the object. The job
     /// waits for reconciliation and cannot be retried before it is done (G-1) (M3.3).
     OutcomeUnknown,
+    /// Recovery found that an interrupted download had already published a file whose size and hash
+    /// are the expected ones: the job is complete (M3.7, H-2). Only for a queued download.
+    AdoptPublished,
 }
 
 pub fn idempotency_key(op: Operation, asset: AssetId, version: u32, other: &str) -> String {
@@ -455,6 +458,20 @@ impl TransferJob {
                     return self.illegal(&ev);
                 }
                 j.remote_outcome = RemoteOutcome::NotStarted;
+            }
+            E::AdoptPublished => {
+                if !(active
+                    && self.operation == Operation::Download
+                    && self.exec == Exec::Runnable
+                    && self.phase == Phase::Queued)
+                {
+                    return self.illegal(&ev);
+                }
+                j.lifecycle = Lifecycle::Completed;
+                j.failure = FailureClass::None;
+                j.lease = None;
+                j.error_code = None;
+                j.next_attempt_at = None;
             }
             E::OutcomeUnknown => {
                 if !(running && self.phase == Phase::Transferring && self.in_flight_upload()) {
@@ -894,6 +911,7 @@ mod tests {
                 21 => JobEvent::ReconcileAbsent,
                 22 => JobEvent::ReconcileDuplicate,
                 23 => JobEvent::ProviderRejected,
+                24 => JobEvent::AdoptPublished,
                 _ => JobEvent::OutcomeUnknown,
             }
         };
@@ -903,7 +921,7 @@ mod tests {
             let mut now = 0;
             for _ in 0..120 {
                 now += 7;
-                let e = events(rnd(25), now);
+                let e = events(rnd(26), now);
                 match j.apply(e, now) {
                     Ok(n) => {
                         n.validate().unwrap();

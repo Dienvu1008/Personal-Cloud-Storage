@@ -5,10 +5,10 @@ Last updated: stage 0. Statuses: `NOT_STARTED`, `IN_PROGRESS`, `IMPLEMENTED`, `T
 | ID | Task | Priority | Status | Files and modules | Tests run and result | Commit | Limitations | Independent verification |
 |---|---|---|---|---|---|---|---|---|
 | H-1 | Path safety | Critical | TESTED | `sandbox.rs`, `provider.rs`, `trash.rs`, `scan.rs`, `files.rs`, `locator.rs` | `path_safety` 5 tests pass; 4 failed on M3.6 code; workspace 296 pass | see pushed list | Windows only executed. Unix compiled for Android, not run | No (own mutation checks only) |
-| H-2 | Download recovery | Critical | NOT_STARTED | | | | | No |
+| H-2 | Download recovery | Critical | TESTED | `recover.rs`, `run.rs`, `pcs-domain/transfer.rs` (`AdoptPublished`) | `rr9` x4 pass; `pk2` real kill; 2 mutations caught | see pushed list | Proves size and hash, not authorship | No (own mutation checks only) |
 | H-3 | Ownership-aware rollback | High | TESTED | `sandbox.rs`, `provider.rs`, `trash.rs`, `files.rs` | `rollback_ownership` 3 tests; 3 mutations caught | see pushed list | A microsecond interval between identity check and removal remains | No |
-| H-4 | Worker pool | High | NOT_STARTED | | | | | No |
-| H-5 | Process-kill harness | High | NOT_STARTED | | | | | No |
+| H-4 | Worker pool | High | TESTED | `pool.rs`, `provider.rs` | `pool_reliability` 5 tests; 3 mutations caught (one as a hang) | see pushed list | Needs CI job timeouts | No |
+| H-5 | Process-kill harness | High | TESTED | `tests/process_kill.rs` | 4 scenarios, 17 kill points, pass; 2 mutations caught | see pushed list | Process termination only, not power loss | No |
 | H-6 | Other M3 review items | High | NOT_STARTED | | | | | No |
 | P-1 | Profiling | High | NOT_STARTED | | | | | No |
 | P-2 | Optimization and benchmarks | High | NOT_STARTED | | | | | No |

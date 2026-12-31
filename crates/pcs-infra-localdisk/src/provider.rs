@@ -291,6 +291,12 @@ impl LocalDiskProvider {
         });
         let report = recover(&shared)?;
         let pool = Pool::new(cfg.workers, cfg.queue_capacity);
+        if pool.worker_count() == 0 {
+            // No thread could be started: a provider that cannot run anything must not open.
+            return Err(ProviderError::Unavailable(
+                "no worker thread could be started".into(),
+            ));
+        }
         Ok((Self { shared, pool }, report))
     }
 

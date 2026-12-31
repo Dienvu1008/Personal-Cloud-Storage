@@ -6,9 +6,14 @@
 //! - Dropping the pool stops the workers. Queued jobs are discarded and their futures complete with
 //!   `Unavailable` (CC-4).
 //! - Dropping a result future cancels its operation's token (CN-2), through `CancelOnDrop`.
+//! - A pool whose workers could not be started refuses every job at once (`Unavailable`) instead of
+//!   accepting work that nothing will ever run (M3.7, H-4). A worker survives a job that panics.
+//! - A waiting future registers its waker at most once, and removes it when it is dropped, so the
+//!   list of waiters is bounded by the number of futures that are actually waiting.
 use pcs_ports::{CancelOnDrop, CancelToken, PResult, ProviderError};
 use std::collections::VecDeque;
 use std::future::Future;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
@@ -20,7 +25,8 @@ type Job = Box<dyn FnOnce() + Send + 'static>;
 #[derive(Default)]
 struct Queue {
     jobs: VecDeque<Job>,
-    space_waiters: Vec<Waker>,
+    /// One entry per waiting future: its id and its latest waker.
+    space_waiters: Vec<(u64, Waker)>,
     shutdown: bool,
 }
 
@@ -39,9 +45,14 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 pub struct Pool {
     inner: Arc<Inner>,
+    /// Workers that were actually started (not the number requested).
     workers: usize,
     handles: Vec<JoinHandle<()>>,
 }
+
+/// How a worker thread is started. Production uses `std::thread::Builder`. Tests inject failures.
+pub type Spawner =
+    dyn Fn(usize, Box<dyn FnOnce() + Send + 'static>) -> std::io::Result<JoinHandle<()>>;
 
 impl std::fmt::Debug for Pool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -54,6 +65,17 @@ impl std::fmt::Debug for Pool {
 
 impl Pool {
     pub fn new(workers: usize, capacity: usize) -> Self {
+        Self::with_spawner(workers, capacity, &|i, body| {
+            std::thread::Builder::new()
+                .name(format!("pcs-localdisk-{i}"))
+                .spawn(body)
+        })
+    }
+
+    /// Starts `workers` threads through `spawn`. Threads that cannot be started are not counted:
+    /// the pool runs with the ones that started, and with none it is shut down from the start, so
+    /// that every job fails with `Unavailable` instead of waiting forever.
+    pub fn with_spawner(workers: usize, capacity: usize, spawn: &Spawner) -> Self {
         let workers = workers.max(1);
         let inner = Arc::new(Inner {
             queue: Mutex::new(Queue::default()),
@@ -63,20 +85,30 @@ impl Pool {
             active: AtomicUsize::new(0),
             max_active: AtomicUsize::new(0),
         });
-        let handles = (0..workers)
+        let handles: Vec<JoinHandle<()>> = (0..workers)
             .filter_map(|i| {
                 let inner = inner.clone();
-                std::thread::Builder::new()
-                    .name(format!("pcs-localdisk-{i}"))
-                    .spawn(move || worker(inner))
-                    .ok()
+                spawn(i, Box::new(move || worker(inner))).ok()
             })
             .collect();
+        if handles.is_empty() {
+            lock(&inner.queue).shutdown = true;
+        }
         Self {
             inner,
-            workers,
+            workers: handles.len(),
             handles,
         }
+    }
+
+    /// Number of worker threads that were started. Zero means every job is refused.
+    pub fn worker_count(&self) -> usize {
+        self.workers
+    }
+
+    /// Wakers of futures that wait for queue space. Tests only (bounded-waiter guarantee).
+    pub fn waiting_futures(&self) -> usize {
+        lock(&self.inner.queue).space_waiters.len()
     }
 
     /// Runs `f` on a worker. The returned future also cancels `token` if dropped before completion.
@@ -102,6 +134,8 @@ impl Pool {
             job: Some(job),
             slot,
             guard: CancelOnDrop::new(token),
+            id: NEXT_ID.fetch_add(1, Ordering::Relaxed),
+            waiting: false,
         }
     }
 
@@ -129,7 +163,7 @@ impl Drop for Pool {
         let discarded: Vec<Job> = {
             let mut q = lock(&self.inner.queue);
             q.shutdown = true;
-            for w in q.space_waiters.drain(..) {
+            for (_, w) in q.space_waiters.drain(..) {
                 w.wake();
             }
             q.jobs.drain(..).collect()
@@ -148,7 +182,7 @@ fn worker(inner: Arc<Inner>) {
             let mut q = lock(&inner.queue);
             loop {
                 if let Some(j) = q.jobs.pop_front() {
-                    for w in q.space_waiters.drain(..) {
+                    for (_, w) in q.space_waiters.drain(..) {
                         w.wake();
                     }
                     // Counted as active while still holding the lock, so `wait_idle` never sees a gap.
@@ -163,7 +197,9 @@ fn worker(inner: Arc<Inner>) {
             }
         };
         let Some(job) = job else { return };
-        job();
+        // A job that panics must not kill the worker or leave the pool counting it as active. Its
+        // sender is dropped while unwinding, so the future completes with `Unavailable`.
+        let _ = catch_unwind(AssertUnwindSafe(job));
         inner.active.fetch_sub(1, Ordering::SeqCst);
         inner.idle_cv.notify_all();
     }
@@ -216,6 +252,22 @@ pub struct Run<T> {
     job: Option<Job>,
     slot: Arc<Slot<T>>,
     guard: CancelOnDrop,
+    /// Identifies this future in the list of waiters (set once it has waited for queue space).
+    id: u64,
+    waiting: bool,
+}
+
+static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
+impl<T> Drop for Run<T> {
+    fn drop(&mut self) {
+        if self.waiting {
+            let id = self.id;
+            lock(&self.inner.queue)
+                .space_waiters
+                .retain(|(i, _)| *i != id);
+        }
+    }
 }
 
 impl<T> std::fmt::Debug for Run<T> {
@@ -239,7 +291,17 @@ impl<T> Future for Run<T> {
                 )));
             }
             if q.jobs.len() >= this.inner.capacity {
-                q.space_waiters.push(cx.waker().clone());
+                // One registration per future, however often it is polled. A new waker replaces the
+                // old one (the task may have moved).
+                match q.space_waiters.iter_mut().find(|(i, _)| *i == this.id) {
+                    Some((_, w)) => {
+                        if !w.will_wake(cx.waker()) {
+                            *w = cx.waker().clone();
+                        }
+                    }
+                    None => q.space_waiters.push((this.id, cx.waker().clone())),
+                }
+                this.waiting = true;
                 drop(q);
                 this.job = Some(job);
                 return Poll::Pending;

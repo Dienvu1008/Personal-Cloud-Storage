@@ -993,6 +993,7 @@ impl Engine {
                 None => self.settle_preempted(env, id, &ctx).await,
             };
         }
+        fp(&ctx, "eng.download.before_publish")?;
         // Publish without replacing anything (INV-09, decision E-7).
         match env.files.publish_no_replace(&temp, &target_path) {
             Ok(()) => {}
@@ -1009,6 +1010,9 @@ impl Engine {
                 return self.on_provider_error(env, id, e, false, &ctx).await;
             }
         }
+        // The file is published but the job is not complete yet. A crash here is recovered by
+        // `recover`, which adopts the published file if its size and hash are the expected ones.
+        fp(&ctx, "eng.download.after_publish")?;
         let done = self.commit_result(env, id, vec![JobEvent::VerifyOk], &progress, |r, now| {
             let mut o = r
                 .get_object(object_id)?

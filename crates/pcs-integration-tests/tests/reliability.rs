@@ -711,3 +711,172 @@ fn rr8_the_database_itself_rejects_guard_violations() {
         "one active job per key"
     );
 }
+
+// ------------------------------------------------------------------ RR-9: download publication window (H-2)
+
+fn uploaded_object(w: &W, name: &str, bytes: &[u8]) -> StorageObjectId {
+    w.upload(name, bytes, 0);
+    w.drive(1);
+    w.objects()[0].storage_object_id
+}
+
+fn download_to(w: &W, obj: StorageObjectId, target: &std::path::Path) -> JobId {
+    w.engine
+        .enqueue_download(&w.env(), obj, target.to_path_buf(), 0)
+        .unwrap()
+        .job()
+        .job_id
+}
+
+#[test]
+fn rr9_a_crash_at_every_download_transition_ends_with_the_file_once_and_the_job_complete() {
+    let points = [
+        "eng.download.after_preflight",
+        "eng.download.after_provider",
+        "eng.download.before_publish",
+        "eng.download.after_publish",
+    ];
+    for point in points {
+        let mut w = disk_world();
+        let bytes = data(400_000, 6);
+        let obj = uploaded_object(&w, "a.bin", &bytes);
+        let out = w.work.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let target = out.join("copy.bin");
+        let dl = download_to(&w, obj, &target);
+        crash_at(&w, dl, point);
+        let published = point == "eng.download.after_publish";
+        assert_eq!(target.exists(), published, "{point}");
+        if published {
+            assert_eq!(std::fs::read(&target).unwrap(), bytes, "{point}");
+            assert_eq!(
+                w.job(dl).lifecycle,
+                Lifecycle::Active,
+                "{point}: the job does not know yet"
+            );
+        }
+
+        let report = recover_startup(&mut w, "engine-2");
+        assert_eq!(report.jobs_recovered, 1, "{point}");
+        assert_eq!(report.downloads_adopted, usize::from(published), "{point}");
+        if published {
+            // Reconciled at once from the file system state: no second download, no conflict.
+            assert_eq!(w.job(dl).lifecycle, Lifecycle::Completed, "{point}");
+            assert!(w.drive(1).is_empty(), "{point}: nothing is left to run");
+        } else {
+            assert_eq!(w.drive(1), vec![(dl, RunOutcome::Completed)], "{point}");
+        }
+        assert_eq!(std::fs::read(&target).unwrap(), bytes, "{point}");
+        assert_eq!(
+            names(&out),
+            ["copy.bin"],
+            "{point}: no temporary file is left"
+        );
+        assert!(w.conflicts().is_empty(), "{point}: {:?}", w.conflicts());
+    }
+}
+
+#[test]
+fn rr9b_a_published_file_that_changed_before_recovery_is_kept_and_reported_never_overwritten() {
+    for change in ["same size, other bytes", "other size"] {
+        let mut w = disk_world();
+        let bytes = data(300_000, 3);
+        let obj = uploaded_object(&w, "a.bin", &bytes);
+        let out = w.work.path().join("out");
+        std::fs::create_dir(&out).unwrap();
+        let target = out.join("copy.bin");
+        let dl = download_to(&w, obj, &target);
+        crash_at(&w, dl, "eng.download.after_publish");
+        // The user edits the published file before PCS restarts.
+        let edited = if change == "other size" {
+            data(10, 9)
+        } else {
+            let mut e = bytes.clone();
+            e[1000] ^= 0xFF;
+            e
+        };
+        std::fs::write(&target, &edited).unwrap();
+
+        let report = recover_startup(&mut w, "engine-2");
+        assert_eq!(report.downloads_adopted, 0, "{change}");
+        let out_run = w.drive(1);
+        assert_eq!(
+            out_run,
+            vec![(
+                dl,
+                RunOutcome::Failed {
+                    code: "TARGET_EXISTS".into()
+                }
+            )],
+            "{change}"
+        );
+        assert_eq!(
+            std::fs::read(&target).unwrap(),
+            edited,
+            "{change}: the edited file is untouched"
+        );
+        assert!(
+            w.conflicts().contains(&ConflictKind::NameCollision),
+            "{change}"
+        );
+        assert_eq!(names(&out), ["copy.bin"], "{change}");
+    }
+}
+
+#[test]
+fn rr9c_an_unrelated_file_that_appeared_at_the_target_is_never_replaced_or_adopted() {
+    let mut w = disk_world();
+    let bytes = data(250_000, 4);
+    let obj = uploaded_object(&w, "a.bin", &bytes);
+    let out = w.work.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let target = out.join("copy.bin");
+    let dl = download_to(&w, obj, &target);
+    // The process dies with the verified temporary file ready. Meanwhile another program creates
+    // a different file at the target.
+    crash_at(&w, dl, "eng.download.before_publish");
+    std::fs::write(&target, b"somebody else's file").unwrap();
+    let report = recover_startup(&mut w, "engine-2");
+    assert_eq!(report.downloads_adopted, 0);
+    assert_eq!(
+        w.drive(1),
+        vec![(
+            dl,
+            RunOutcome::Failed {
+                code: "TARGET_EXISTS".into()
+            }
+        )]
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), b"somebody else's file");
+    assert!(w.conflicts().contains(&ConflictKind::NameCollision));
+    assert_eq!(names(&out), ["copy.bin"], "the temporary file is gone too");
+}
+
+#[test]
+fn rr9d_a_file_that_merely_looks_like_a_temporary_name_is_not_removed() {
+    // Recovery removes the temporary file of the job it recovers, by the exact name the engine
+    // used for that job. A neighbouring file with a similar name belongs to someone else.
+    let mut w = disk_world();
+    let obj = uploaded_object(&w, "a.bin", &data(5000, 1));
+    let out = w.work.path().join("out");
+    std::fs::create_dir(&out).unwrap();
+    let target = out.join("copy.bin");
+    std::fs::write(out.join("copy.bin.pcs-part.bak"), b"keep me").unwrap();
+    std::fs::write(out.join("other.bin.pcs-part"), b"keep me too").unwrap();
+    let dl = download_to(&w, obj, &target);
+    crash_at(&w, dl, "eng.download.before_publish");
+    recover_startup(&mut w, "engine-2");
+    w.drive(1);
+    assert_eq!(
+        names(&out),
+        ["copy.bin", "copy.bin.pcs-part.bak", "other.bin.pcs-part"]
+    );
+    assert_eq!(
+        std::fs::read(out.join("copy.bin.pcs-part.bak")).unwrap(),
+        b"keep me"
+    );
+    assert_eq!(
+        std::fs::read(out.join("other.bin.pcs-part")).unwrap(),
+        b"keep me too"
+    );
+}

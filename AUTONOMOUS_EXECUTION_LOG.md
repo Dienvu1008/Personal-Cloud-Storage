@@ -15,3 +15,9 @@ Newest entries at the bottom. Each entry: what was done, the evidence, and what 
 - Mutation checks: three deliberate breaks, three caught. Two of my own first tests were too weak (the hook failed the step anyway; a junction cannot be followed by cap-std) and were rewritten.
 - Gate: 296 passed, 0 failed, 7 ignored. Evidence: `docs/evidence/step8/m3.7a-path-safety-and-rollback.md`.
 - Open: Unix behaviour compiled for Android only, never run.
+
+## Stage 1, M3.7b: pool (H-4), download recovery (H-2), process kill (H-5)
+- Pool: three real defects reproduced and fixed (threads that failed to start were ignored and the pool then hung forever; a panicking job killed its worker; the waiter list grew without bound). One new test hangs by design under mutation, so CI needs job timeouts.
+- Download recovery: F-2 confirmed. A crash after publication made the next start fail the job with `TARGET_EXISTS` and a conflict on the engine's own correct file. New `AdoptPublished` event, adopted only if size and SHA-256 match and the job had reached `Verifying`.
+- Process-kill harness: the test binary re-executes itself as a child, stops at a failpoint, the parent kills it and reopens the real SQLite and Local Disk files. 8 upload kill points, 3 download, 5 physical, 1 chained reconcile. All pass. Not power-loss testing.
+- Gate: 310 passed, 0 failed, 7 ignored. Evidence: `docs/evidence/step8/m3.7b-pool-download-recovery-process-kill.md`.

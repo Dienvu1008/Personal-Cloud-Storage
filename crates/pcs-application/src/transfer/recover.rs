@@ -28,6 +28,9 @@ pub struct RecoveryReport {
     pub reconcile_required: usize,
     /// Partial download files removed.
     pub partial_files_removed: usize,
+    /// Downloads whose file had been published before the crash: the file was verified against the
+    /// expected size and hash and the job was completed.
+    pub downloads_adopted: usize,
     /// Providers whose interrupted trash, restore or purge was settled (startup only).
     pub providers_settled: usize,
     /// Providers that could not be settled this time (unavailable). Try again later.
@@ -35,6 +38,44 @@ pub struct RecoveryReport {
 }
 
 impl Engine {
+    /// Completes a recovered download whose target already holds the expected content. The size and
+    /// the SHA-256 of the file at the target are compared with the recorded ones. Anything else
+    /// (absent, other size, other bytes, not a regular file) returns `false` and changes nothing:
+    /// the job then runs again and an occupied target becomes a conflict, never an overwrite.
+    async fn adopt_published(
+        &self,
+        env: &EngineEnv<'_>,
+        job: &TransferJob,
+        ctx: OpContext,
+    ) -> Result<bool, EngineError> {
+        let (Some(oid), Some(target)) = (job.source_object_id, job.target_path.clone()) else {
+            return Ok(false);
+        };
+        let Some(obj) = with_read(env.store, |r| r.get_object(oid))? else {
+            return Ok(false);
+        };
+        let Some(_lock) = self.locks.try_lock(oid.as_bytes()) else {
+            return Ok(false);
+        };
+        let path = std::path::PathBuf::from(target);
+        match env.files.file_len(&path) {
+            Ok(n) if n == obj.size_bytes => {}
+            _ => return Ok(false),
+        }
+        let Ok(digest) = env.files.hash_file(path, ctx).await else {
+            return Ok(false);
+        };
+        let expected = obj.payload_hash.unwrap_or(obj.plaintext_hash);
+        if digest.size != obj.size_bytes || digest.hash != expected {
+            return Ok(false);
+        }
+        match transition(env, job.job_id, JobEvent::AdoptPublished) {
+            Ok(_) => Ok(true),
+            Err(TransitionError::Illegal(_)) => Ok(false),
+            Err(e) => Err(e.into()),
+        }
+    }
+
     /// Brings every job that lost its worker to a state the scheduler can continue from, and (at
     /// startup) settles interrupted physical removals. Safe to repeat.
     pub async fn recover(
@@ -65,8 +106,9 @@ impl Engine {
             // definition, so the event is applied at the later of now and its expiry, and the
             // stored times are put back to the real clock.
             let at = now.max(lease.expires_at);
-            let recovered =
-                with_write(env.store, |r| -> Result<Option<TransferJob>, EngineError> {
+            let recovered = with_write(
+                env.store,
+                |r| -> Result<Option<(TransferJob, Phase)>, EngineError> {
                     let Some(cur) = r.get_job(j.job_id)? else {
                         return Ok(None);
                     };
@@ -87,9 +129,10 @@ impl Engine {
                         &state_text(&n),
                         now,
                     )?;
-                    Ok(Some(n))
-                })?;
-            let Some(n) = recovered else {
+                    Ok(Some((n, cur.phase)))
+                },
+            )?;
+            let Some((n, phase_at_crash)) = recovered else {
                 continue;
             };
             report.jobs_recovered += 1;
@@ -106,6 +149,13 @@ impl Engine {
                         let _ = env.files.remove_file(std::path::Path::new(&temp_of(t)));
                         report.partial_files_removed += 1;
                     }
+                }
+                // The crash may have come after the file was published and before the job was
+                // completed (H-2). Only a job that had reached `Verifying` can have published.
+                if phase_at_crash == Phase::Verifying
+                    && self.adopt_published(env, &n, ctx.clone()).await?
+                {
+                    report.downloads_adopted += 1;
                 }
             }
             env.diag.emit(

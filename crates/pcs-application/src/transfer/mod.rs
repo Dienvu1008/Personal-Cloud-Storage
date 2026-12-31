@@ -180,6 +180,7 @@ fn event_name(e: &JobEvent) -> &'static str {
         E::ReconcileDuplicate => "ReconcileDuplicate",
         E::ProviderRejected => "ProviderRejected",
         E::OutcomeUnknown => "OutcomeUnknown",
+        E::AdoptPublished => "AdoptPublished",
     }
 }
 
