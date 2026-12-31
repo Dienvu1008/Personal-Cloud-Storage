@@ -14,3 +14,4 @@ crates/pcs-domain/data/** -text
 *.png binary
 *.jpg binary
 *.ico binary
+crates/pcs-infra-crypto/data/** -text
