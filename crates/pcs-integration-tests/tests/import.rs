@@ -513,6 +513,20 @@ fn i12_source_files_are_never_modified_moved_or_written() {
     }
 }
 
+/// True when the file system kept fewer names than the test created: the two names compared are
+/// the same name for it (normalization- or case-insensitive, as APFS is). The test is then not
+/// applicable on this system.
+fn names_merged(e: &Env, expected: usize) -> bool {
+    let kept = std::fs::read_dir(e.src.path())
+        .map(|d| d.count())
+        .unwrap_or(0);
+    if kept < expected {
+        eprintln!("not applicable here: the file system keeps {kept} of {expected} names");
+        return true;
+    }
+    false
+}
+
 #[test]
 fn n9_n10_nfc_equal_physical_names_give_one_entry_and_one_collision() {
     let composed = "Caf\u{e9}.txt";
@@ -521,7 +535,11 @@ fn n9_n10_nfc_equal_physical_names_give_one_entry_and_one_collision() {
         "pcs-it-n9",
         &[(composed, b"composed"), (decomposed, b"decomposed")],
     );
-    // NTFS (and Linux) store both forms as distinct names.
+    // NTFS (and Linux) store both forms as distinct names. APFS treats them as one name, so the
+    // premise of this test does not exist there (the test is then not applicable, and says so).
+    if names_merged(&e, 2) {
+        return;
+    }
     assert!(e.path(composed).exists() && e.path(decomposed).exists());
     let r = e.import(RescanMode::Fast);
     assert_eq!(
@@ -563,6 +581,9 @@ fn cf9_case_collisions_use_full_case_folding() {
         "pcs-it-cf9",
         &[("STRASSE.txt", b"upper"), ("stra\u{df}e.txt", b"sharp s")],
     );
+    if names_merged(&e, 2) {
+        return;
+    }
     let r = e.import(RescanMode::Fast);
     assert_eq!((r.imported, r.name_collisions), (2, 1), "{r:#?}");
     assert!(
@@ -624,6 +645,9 @@ fn folder_name_collisions_do_not_merge_folders() {
         "pcs-it-fold",
         &[("Caf\u{e9}/one.txt", b"1"), ("Cafe\u{301}/two.txt", b"2")],
     );
+    if names_merged(&e, 2) {
+        return;
+    }
     let r = e.import(RescanMode::Fast);
     assert_eq!(
         (r.folders_created, r.imported, r.unplaced, r.name_collisions),
