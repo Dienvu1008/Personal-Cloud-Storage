@@ -1,54 +1,44 @@
-use cap_fs_ext::{DirExt, OpenOptionsFollowExt};
+//! What the capability library does with a junction (Windows only). It is the reason `sandbox.rs`
+//! can rely on it: a junction whose target lies outside the opened directory is refused, whether it
+//! is followed implicitly or opened without following, and a metadata query reports it as a link.
+#![cfg(windows)]
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::ambient_authority;
 use cap_std::fs::{Dir, OpenOptions};
-use std::io::Read;
+use pcs_testkit::TestDir;
 
 #[test]
-fn scratch() {
-    let base = std::env::temp_dir().join(format!("scratch-cap-{}", std::process::id()));
-    let root = base.join("root");
-    let outside = base.join("outside");
+fn a_junction_that_leaves_the_directory_is_refused_and_reported_as_a_link() {
+    let t = TestDir::new("cap-semantics");
+    let (root, outside) = (t.path().join("root"), t.path().join("outside"));
     std::fs::create_dir_all(root.join("sub.orig")).unwrap();
     std::fs::create_dir_all(&outside).unwrap();
-    std::fs::write(root.join("sub.orig/a.txt"), b"inside").unwrap();
     std::fs::write(outside.join("a.txt"), b"OUTSIDE").unwrap();
     let dir = Dir::open_ambient_dir(&root, ambient_authority()).unwrap();
-    let out = std::process::Command::new("cmd")
+    let made = std::process::Command::new("cmd")
         .args(["/C", "mklink", "/J"])
         .arg(root.join("sub"))
         .arg(&outside)
         .output()
         .unwrap();
-    println!("mklink: {}", out.status.success());
-    let r1 = dir.open("sub/a.txt");
-    println!(
-        "plain open through junction: {:?}",
-        r1.as_ref().map(|_| ()).map_err(|e| e.to_string())
+    assert!(made.status.success(), "mklink /J needs no privilege");
+
+    assert!(
+        dir.open("sub/a.txt").is_err(),
+        "an implicit walk through the junction escapes"
     );
-    if let Ok(mut f) = r1 {
-        let mut s = String::new();
-        f.read_to_string(&mut s).unwrap();
-        println!("  content: {s}");
-    }
-    let r2 = dir.open_dir_nofollow("sub");
-    println!(
-        "open_dir_nofollow(sub): {:?}",
-        r2.as_ref().map(|_| ()).map_err(|e| e.to_string())
+    assert!(
+        dir.open_dir_nofollow("sub").is_err(),
+        "an explicit no-follow open refuses it"
     );
     let mut o = OpenOptions::new();
-    o.read(true).follow(cap_fs_ext::FollowSymlinks::No);
-    let r3 = dir.open_with("sub/a.txt", &o);
-    println!(
-        "nofollow open_with sub/a.txt: {:?}",
-        r3.as_ref().map(|_| ()).map_err(|e| e.to_string())
+    o.read(true);
+    o.follow(FollowSymlinks::No);
+    assert!(dir.open_with("sub/a.txt", &o).is_err());
+    let md = dir.symlink_metadata("sub").unwrap();
+    assert!(
+        md.file_type().is_symlink(),
+        "reported as a link, never as a directory"
     );
-    let r4 = dir.symlink_metadata("sub");
-    println!(
-        "symlink_metadata(sub): {:?}",
-        r4.as_ref()
-            .map(|m| (m.is_dir(), m.file_type().is_symlink()))
-            .map_err(|e| e.to_string())
-    );
-    let _ = std::fs::remove_dir(root.join("sub"));
-    let _ = std::fs::remove_dir_all(&base);
+    std::fs::remove_dir(root.join("sub")).unwrap();
 }

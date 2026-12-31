@@ -58,8 +58,8 @@ jobs:
         with:
           toolchain: 1.98.0
       - uses: Swatinem/rust-cache@v2
-      - name: Workspace tests
-        run: cargo test --workspace
+      - name: Workspace tests (every failure is reported, not only the first)
+        run: cargo test --workspace --no-fail-fast
 
   android:
     name: Android cross-compile check (arm64-v8a)
