@@ -26,3 +26,18 @@ Newest entries at the bottom. Each entry: what was done, the evidence, and what 
 - Probed the remaining M3 items. Written first and passing: last-valid-copy under a real race (mutation caught), damaged catalog file refused and untouched, seven damaged sidecar forms never hide or lose the object, 40,000 mutated inputs through the metadata parser without a panic. No new production defect found.
 - M3.7 exit: F-1, F-2, F-3, F-4 fixed. Gate 314 passed, 0 failed, 7 ignored. Android cross-compile of the whole workspace exit 0.
 - Evidence: `docs/evidence/step8/m3.7c-review-items.md`.
+
+## Stage 2, M3.8: performance (P-1, P-2)
+- Profile with every part timed alone: 65% of a first import and 86% of a fast rescan was transaction commit (one fsync per file). Scan, queries and lock waits were under 10%.
+- Fix: relaxed commit (`Store::write_rederivable`) for the importer only, and one directory walk per read in the Local Disk provider. 100,000 files, the M3.6 test: first import 292 -> 147 s, fast rescan 129 -> 10.5 s, deep rescan 670 -> 86 s. Per-file cost is flat from 10,000 to 80,000 files.
+- The M3.6 superlinear fall was not reproduced with the same code. Not proven why.
+- 500,000 files: not completed. The run sat for more than 80 minutes in the phase that reads every file once (about 340 reads per second, cold small files, database untouched).
+
+## Stage 3, M4a: cryptographic core
+- Implemented in `pcs-infra-crypto`: BIP-39 phrase (official word list vendored and pinned by SHA-256), HKDF key derivation, AES-256-GCM wrapping with ledger-claimed nonces, the `PCSE` streaming envelope, `KeyService` and `PayloadCipher`. 23 tests. Vectors cross-checked with independent implementations (Python `hmac` and `hashlib`, OpenSSL through Node). Tamper tests flip every header byte and truncate at every length.
+- Mutations: 5 detected, 1 redundancy (last-segment flag and declared size protect against the same cut) documented. One mutation caused an infinite loop and was dropped.
+- Not wired into the engine, catalog or application. See `docs/evidence/step8/m4a-crypto-core.md`.
+
+## Stage 5, M6 start: CI
+- First CI run on GitHub: lint, Android cross-compile and Windows tests green. Ubuntu and macOS failed: a leftover scratch test that ran `cmd` (fixed: Windows-only real test). Second run: Ubuntu green, **including the Unix symlink path-safety tests and the process-kill tests, the first time they ran on any system but the author's Windows machine**. macOS failed three import tests because APFS treats names that differ only by Unicode normalization or case as one name: the tests now say so and return when the file system cannot hold their premise.
+- Dependabot opened pull requests immediately after the workflow files were pushed. They fail CI (exact-pinned dependencies) and are not merged.
