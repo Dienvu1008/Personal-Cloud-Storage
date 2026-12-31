@@ -190,6 +190,17 @@ pub trait Store: Send + Sync {
         &self,
         f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
     ) -> Result<(), RepoError>;
+    /// A write transaction for data that can be rebuilt from another source (an import re-reads
+    /// the files). The commit need not wait for the disk: after a power loss or an operating
+    /// system crash the most recent such commits may be missing, and the next scan restores them.
+    /// The catalog is never corrupted by it. The default is an ordinary durable `write`.
+    /// Never use it for state that has no other source (transfer jobs, write-ahead intents).
+    fn write_rederivable(
+        &self,
+        f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
+    ) -> Result<(), RepoError> {
+        self.write(f)
+    }
 }
 
 /// Run a closure in a write transaction and return its value.
@@ -197,9 +208,23 @@ pub fn with_write<R, E: From<RepoError>>(
     store: &dyn Store,
     f: impl FnOnce(&dyn Repos) -> Result<R, E>,
 ) -> Result<R, E> {
+    run_write(|g| store.write(g), f)
+}
+/// `with_write` for rebuildable data (see `Store::write_rederivable`).
+pub fn with_write_rederivable<R, E: From<RepoError>>(
+    store: &dyn Store,
+    f: impl FnOnce(&dyn Repos) -> Result<R, E>,
+) -> Result<R, E> {
+    run_write(|g| store.write_rederivable(g), f)
+}
+type TxBody<'a> = &'a mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>;
+fn run_write<R, E: From<RepoError>>(
+    call: impl FnOnce(TxBody<'_>) -> Result<(), RepoError>,
+    f: impl FnOnce(&dyn Repos) -> Result<R, E>,
+) -> Result<R, E> {
     let mut f = Some(f);
     let mut out: Option<Result<R, E>> = None;
-    let outer = store.write(&mut |repos| match f.take() {
+    let outer = call(&mut |repos| match f.take() {
         Some(f) => match f(repos) {
             Ok(v) => {
                 out = Some(Ok(v));

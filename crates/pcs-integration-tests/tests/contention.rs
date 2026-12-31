@@ -5,78 +5,13 @@
 mod common;
 
 use common::eng::*;
+use common::timed::{Sample, Timed};
 use pcs_application::transfer::*;
 use pcs_domain::enums::Lifecycle;
 use pcs_ports::*;
 use pcs_testkit::*;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
-
-type Work<'a> = &'a mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>;
-
-#[derive(Clone, Copy)]
-struct Sample {
-    /// Entry of the call until the closure starts: waiting for the connection and `BEGIN`.
-    wait: Duration,
-    /// The closure itself.
-    hold: Duration,
-    /// After the closure: commit.
-    tail: Duration,
-}
-
-/// Times every transaction. The numbers come from the call site, so they include the mutex wait.
-struct Timed<'a> {
-    inner: &'a dyn Store,
-    reads: Mutex<Vec<Sample>>,
-    writes: Mutex<Vec<Sample>>,
-}
-impl<'a> Timed<'a> {
-    fn new(inner: &'a dyn Store) -> Self {
-        Self {
-            inner,
-            reads: Mutex::default(),
-            writes: Mutex::default(),
-        }
-    }
-    fn run(
-        sink: &Mutex<Vec<Sample>>,
-        f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
-        call: &mut dyn FnMut(Work<'_>) -> Result<(), RepoError>,
-    ) -> Result<(), RepoError> {
-        let t0 = Instant::now();
-        let (mut entered, mut left) = (None, None);
-        let r = call(&mut |repos| {
-            entered = Some(Instant::now());
-            let r = f(repos);
-            left = Some(Instant::now());
-            r
-        });
-        let end = Instant::now();
-        if let (Some(a), Some(b)) = (entered, left) {
-            sink.lock().unwrap().push(Sample {
-                wait: a - t0,
-                hold: b - a,
-                tail: end - b,
-            });
-        }
-        r
-    }
-}
-impl Store for Timed<'_> {
-    fn read(
-        &self,
-        f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
-    ) -> Result<(), RepoError> {
-        Self::run(&self.reads, f, &mut |g| self.inner.read(g))
-    }
-    fn write(
-        &self,
-        f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
-    ) -> Result<(), RepoError> {
-        Self::run(&self.writes, f, &mut |g| self.inner.write(g))
-    }
-}
 
 fn pct(v: &mut [Duration], p: f64) -> Duration {
     if v.is_empty() {

@@ -356,6 +356,25 @@ pub(crate) fn resolve_file(sh: &Shared, loc: &ProviderLocator) -> PResult<PathBu
     Ok(path)
 }
 
+/// Opens the regular file a locator names with **one** walk of its path (no link is followed,
+/// parent directories included). `NotFound` when nothing regular is there, `Permanent` for a link.
+/// Using this instead of `resolve_file` followed by a second open halves the number of directory
+/// handles opened per operation, which dominates the cost of small files (M3.8).
+pub(crate) fn open_regular(sh: &Shared, loc: &ProviderLocator) -> PResult<(File, PathBuf)> {
+    let path = locator_path(sh, loc)?;
+    match sh.fs.open_read(&path) {
+        Ok(f) => Ok((f, path)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(ProviderError::NotFound),
+        Err(e) => match sh.fs.stat(&path) {
+            Ok(md) if md.is_link() => {
+                Err(ProviderError::Permanent("links are not followed".into()))
+            }
+            Ok(_) => Err(ProviderError::NotFound),
+            Err(_) => Err(io_err(e)),
+        },
+    }
+}
+
 /// The root-relative path a locator of this root's kind names. The file need not exist.
 pub(crate) fn locator_path(sh: &Shared, loc: &ProviderLocator) -> PResult<PathBuf> {
     Ok(match Locator::decode(loc)? {
@@ -507,14 +526,12 @@ pub(crate) fn metadata_of(
     loc: &ProviderLocator,
     path: &Path,
 ) -> PResult<ProviderObjectMetadata> {
-    let size = sh.fs.stat(path).map_err(io_err)?.len;
+    // One open gives both the size and the first bytes.
+    let mut f = sh.fs.open_read(path).map_err(io_err)?;
+    let size = f.metadata().map_err(io_err)?.len();
     let mut head = [0u8; 4];
-    let is_envelope = sh
-        .fs
-        .open_read(path)
-        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
-        .is_ok()
-        && &head == b"PCSE";
+    let is_envelope = std::io::Read::read_exact(&mut f, &mut head).is_ok() && &head == b"PCSE";
+    drop(f);
     let (marker, hints) = match Locator::decode(loc)? {
         Locator::Managed(id) => match read_sidecar(&sh.fs, &sidecar_path(&id)) {
             Some(s) => (Some(s.marker), s.hints),
@@ -732,8 +749,7 @@ fn get_blocking(sh: &Shared, req: GetRequest, ctx: &OpContext) -> PResult<GetOut
         return Err(ProviderError::Unsupported("resumable get (deferred, O-4)"));
     }
     ctx.check_cancel()?;
-    let path = resolve_file(sh, &req.locator)?;
-    let mut src = sh.fs.open_read(&path).map_err(io_err)?;
+    let (mut src, _) = open_regular(sh, &req.locator)?;
     let total = src.metadata().map(|m| m.len()).unwrap_or(0);
     // The destination is the caller's temporary file, outside the root: an ordinary create.
     let mut dst = std::fs::OpenOptions::new()
@@ -776,24 +792,30 @@ fn verify_blocking(
     ctx: &OpContext,
 ) -> PResult<VerificationReport> {
     ctx.check_cancel()?;
-    let path = match resolve_file(sh, loc) {
-        Ok(p) => p,
-        Err(ProviderError::NotFound) => {
-            return Ok(VerificationReport {
-                exists: false,
-                size: None,
-                payload_hash: None,
-                level,
-            })
-        }
-        Err(e) => return Err(e),
+    let missing = || VerificationReport {
+        exists: false,
+        size: None,
+        payload_hash: None,
+        level,
     };
-    let size = sh.fs.stat(&path).map_err(io_err)?.len;
-    let payload_hash = match level {
-        VerifyLevel::Size => None,
+    let (size, payload_hash) = match level {
+        VerifyLevel::Size => {
+            let path = match resolve_file(sh, loc) {
+                Ok(p) => p,
+                Err(ProviderError::NotFound) => return Ok(missing()),
+                Err(e) => return Err(e),
+            };
+            (sh.fs.stat(&path).map_err(io_err)?.len, None)
+        }
         VerifyLevel::Hash => {
-            let mut f = sh.fs.open_read(&path).map_err(io_err)?;
-            Some(copy_hash(&mut f, None, sh.chunk, ctx, size, sh.hooks.as_ref())?.1)
+            let mut f = match open_regular(sh, loc) {
+                Ok((f, _)) => f,
+                Err(ProviderError::NotFound) => return Ok(missing()),
+                Err(e) => return Err(e),
+            };
+            let size = f.metadata().map_err(io_err)?.len();
+            let hash = copy_hash(&mut f, None, sh.chunk, ctx, size, sh.hooks.as_ref())?.1;
+            (size, Some(hash))
         }
     };
     Ok(VerificationReport {

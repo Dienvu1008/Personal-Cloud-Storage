@@ -325,7 +325,7 @@ impl Run<'_, '_> {
         let policy = self.policy;
         // `Err(name)`: a live entry already has this logical name (a folder and an entry may not
         // share one in the same folder).
-        let placed = with_write(self.deps.store, |r| {
+        let placed = with_write_rederivable(self.deps.store, |r| {
             if let Some(f) = r.find_child_folder(parent, &key)? {
                 return Ok(Ok((f.folder_id, false)));
             }
@@ -378,7 +378,7 @@ impl Run<'_, '_> {
             resolved_at: None,
             details,
         };
-        with_write(self.deps.store, |r| r.insert_conflict(&c))?;
+        with_write_rederivable(self.deps.store, |r| r.insert_conflict(&c))?;
         self.report.name_collisions += 1;
         Ok(())
     }
@@ -441,7 +441,7 @@ impl Run<'_, '_> {
             // Catalog freshness only: the content was not re-read.
             let mut s = recorded.unwrap_or_else(|| state(id, &f.fingerprint, now));
             s.observed_at = now;
-            with_write(self.deps.store, |r| r.put_source_state(&s))?;
+            with_write_rederivable(self.deps.store, |r| r.put_source_state(&s))?;
             self.report.metadata_unchanged += 1;
             return Ok(());
         }
@@ -451,7 +451,7 @@ impl Run<'_, '_> {
         let matches = size == obj.size_bytes && hash == obj.plaintext_hash;
         if matches {
             let fp = f.fingerprint.clone();
-            with_write(self.deps.store, |r| {
+            with_write_rederivable(self.deps.store, |r| {
                 let mut o = r
                     .get_object(id)?
                     .ok_or(RepoError::NotFound("storage object"))?;
@@ -466,7 +466,7 @@ impl Run<'_, '_> {
         // Content changed. Fast mode changes nothing in the catalog (I-3); deep mode records the
         // failed verification (D-4). Either way one LOCAL_MODIFIED conflict stays open.
         if self.mode == RescanMode::Deep {
-            with_write(self.deps.store, |r| {
+            with_write_rederivable(self.deps.store, |r| {
                 let mut o = r
                     .get_object(id)?
                     .ok_or(RepoError::NotFound("storage object"))?;
@@ -499,7 +499,7 @@ impl Run<'_, '_> {
                 resolved_at: None,
                 details,
             };
-            with_write(self.deps.store, |r| r.insert_conflict(&c))?;
+            with_write_rederivable(self.deps.store, |r| r.insert_conflict(&c))?;
         }
         self.report.local_modified += 1;
         Ok(())
@@ -546,7 +546,7 @@ impl Run<'_, '_> {
         let fp = f.fingerprint.clone();
         // Outcome of the transaction: Ok(true) entry created, Ok(false) recorded without an entry.
         let mut collided = false;
-        let result = with_write(self.deps.store, |r| {
+        let result = with_write_rederivable(self.deps.store, |r| {
             let mut asset = FileAsset::new(
                 asset_id,
                 owner,

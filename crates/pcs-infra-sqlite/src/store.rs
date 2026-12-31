@@ -149,21 +149,55 @@ impl Store for SqliteStore {
         &self,
         f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
     ) -> Result<(), RepoError> {
+        self.write_at(f, false)
+    }
+    fn write_rederivable(
+        &self,
+        f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
+    ) -> Result<(), RepoError> {
+        self.write_at(f, true)
+    }
+}
+impl SqliteStore {
+    /// One write transaction. `relaxed`: the commit does not fsync (`synchronous = NORMAL`). In WAL
+    /// mode that cannot corrupt the database: an operating-system crash or power loss can lose the
+    /// latest relaxed commits, and a later durable commit fsyncs the whole log, earlier relaxed
+    /// commits included. The setting is put back to FULL after every transaction.
+    fn write_at(
+        &self,
+        f: &mut dyn FnMut(&dyn Repos) -> Result<(), RepoError>,
+        relaxed: bool,
+    ) -> Result<(), RepoError> {
         let mut guard = self
             .writer
             .lock()
             .map_err(|_| RepoError::Storage("writer lock poisoned".into()))?;
-        let tx = guard
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(map_err)?;
-        let result = {
-            let repos = SqliteRepos::new(&tx);
-            f(&repos)
-        };
-        match result {
-            Ok(()) => tx.commit().map_err(map_err),
-            Err(e) => Err(e), // dropping `tx` rolls back
+        if relaxed {
+            guard
+                .execute_batch("PRAGMA synchronous = NORMAL")
+                .map_err(map_err)?;
         }
+        let outcome = (|| {
+            let tx = guard
+                .transaction_with_behavior(TransactionBehavior::Immediate)
+                .map_err(map_err)?;
+            let result = {
+                let repos = SqliteRepos::new(&tx);
+                f(&repos)
+            };
+            match result {
+                Ok(()) => tx.commit().map_err(map_err),
+                Err(e) => Err(e), // dropping `tx` rolls back
+            }
+        })();
+        if relaxed {
+            // Always restored, also after an error, so no later transaction is silently relaxed.
+            let restored = guard
+                .execute_batch("PRAGMA synchronous = FULL")
+                .map_err(map_err);
+            return outcome.and(restored);
+        }
+        outcome
     }
 }
 
